@@ -98,8 +98,31 @@ async function initialize(row: Track, signal: AbortSignal) {
   return {init: bytes.slice(init.start, init.end + 1), segments: readSidx(bytes, index)}
 }
 
+// Find a future random access point, preferring a shared frame boundary.
+// A track may have been encoded with a different keyframe interval.
+export function switchPoint(current: {time: number}[], target: {time: number}[], after: number, bufferedTo: number) {
+  let first = -1
+  for (let i = findSegment(target, after); i < target.length; i++) {
+    const {time} = target[i]
+    if (time < after) continue
+    if (time > bufferedTo + .04) break
+    if (first < 0) first = i
+    const at = current[findSegment(current, time + .006)].time
+    if (Math.abs(at - time) <= .006) return i
+    if (time - target[first].time > 5) break
+  }
+  return first
+}
+
+function bufferedEnd(buffer: SourceBuffer, time: number) {
+  const ranges = buffer.buffered
+  for (let i = 0; i < ranges.length; i++)
+    if (ranges.start(i) <= time + .04 && ranges.end(i) > time) return ranges.end(i)
+  return time
+}
+
 export function attachDash(video: HTMLVideoElement, data: Streams, quality: number, start: number,
-  onQuality: (quality: Track) => void, onFailure: () => void) {
+  onQuality: (quality: Track) => void, onFailure: () => void, onRejected: (previous: number, attempted: number) => void) {
   const controller = new AbortController()
   const {signal} = controller
   const media = new MediaSource()
@@ -108,11 +131,32 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
   const sounds = playable(data.audio, false)
   const audio = sounds[0]
   const first = selectTrack(rows, quality, 4_500_000)
-  const cache = new Map<Track, ReturnType<typeof initialize>>()
-  function get(row: Track) {
-    if (!cache.has(row)) cache.set(row, initialize(row, signal))
-    return cache.get(row)!
+  const cache = new Map<Track, Awaited<ReturnType<typeof initialize>>>()
+  async function get(row: Track, readSignal = signal) {
+    const cached = cache.get(row)
+    if (cached) return cached
+    const source = await initialize(row, readSignal)
+    cache.set(row, source)
+    return source
   }
+
+  let requested: number | undefined
+  let interrupt: (() => void) | undefined
+  // A quality selected now can be several seconds ahead of what is on screen.
+  const schedule: {time: number; row: Track}[] = []
+  let displayed: Track | undefined
+  function report() {
+    let i = schedule.length - 1
+    while (i >= 0 && schedule[i].time > video.currentTime + .01) i--
+    const row = schedule[i]?.row
+    if (row && row !== displayed) { displayed = row; onQuality(row) }
+  }
+  function mark(time: number, row: Track) {
+    while (schedule.length && schedule.at(-1)!.time >= time) schedule.pop()
+    if (schedule.at(-1)?.row !== row) schedule.push({time, row})
+    report()
+  }
+  video.addEventListener('timeupdate', report, {signal})
 
   // Each source buffer has one producer. A seek interrupts network reads, never an append.
   const pumps: (() => void)[] = []
@@ -122,9 +166,16 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
     let row = initial
     let ready = false, busy = false, seek = true, next = 0
     let transfer: AbortController | undefined
-    let speed = 0, sinceSwitch = 0
+    let speed = 0, sinceSwitch = 0, rerun = false
+    if (picture) interrupt = () => {
+      ended.delete(buffer)
+      if (busy) rerun = true
+      transfer?.abort()
+      pump()
+    }
     video.addEventListener('seeking', () => {
       seek = true
+      if (picture && quality && requested === undefined) requested = quality
       ended.delete(buffer)
       transfer?.abort()
       pump()
@@ -147,19 +198,82 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
         const header = source.init
         await updated(buffer, () => buffer.appendBuffer(header))
         ready = true
-        if (picture) onQuality(row)
+        if (picture) mark(0, row)
       }
       while (!signal.aborted) {
         const time = video.currentTime || (!video.readyState && !video.seeking ? start : 0)
         if (seek) {
           seek = false
           // Jump to the containing random access point, or the end of a buffered interval.
-          let target = time
-          const buf = buffer.buffered
-          for (let i = 0; i < buf.length; i++)
-            if (buf.start(i) <= time && buf.end(i) > time) target = buf.end(i)
+          const target = bufferedEnd(buffer, time)
           next = findSegment(source.segments, target + (target > time ? 0.04 : 0))
           if (target > time && source.segments[next].time + .08 < target) next++
+        }
+        if (picture && requested !== undefined) {
+          const id = requested
+          const choice = id ? rows.find(r => r.id === id) :
+            speed ? selectTrack(rows, 0, speed * .65 / video.playbackRate) : row
+          if (!choice) { requested = undefined; onRejected(quality, id); continue }
+          const end = bufferedEnd(buffer, time)
+          const limit = end > time ? end : source.segments[next]?.time ?? time
+          const lead = video.paused ? .08 : Math.max(.45, .65 * video.playbackRate)
+          // Already displaying this representation with no different footage queued.
+          const stable = displayed === row && schedule.at(-1)!.time <= time
+          if (choice === row && (stable || end === time)) {
+            quality = id
+            requested = undefined
+            continue
+          }
+          // Do not let a new rendition's network request starve an almost empty buffer.
+          if (limit - time >= Math.min(4, 2 * video.playbackRate) || next >= source.segments.length) {
+            transfer = new AbortController()
+            // Bound the extra network work by the remaining playback runway.
+            // Leave enough time to continue the old rendition on a slow connection.
+            const budget = Math.max(500, (limit - time) / video.playbackRate * 1000 - 1400)
+            const deadline = AbortSignal.timeout(video.paused ? 12000 : Math.min(12000, Math.floor(budget)))
+            const read = AbortSignal.any([signal, transfer.signal, deadline])
+            let alt, index, bytes
+            try {
+              alt = await get(choice, read)
+              read.throwIfAborted()
+              index = switchPoint(source.segments, alt.segments, video.currentTime + lead, limit)
+              if (index < 0) {
+                // No future keyframe left in this video. Keep the choice for replay.
+                if (next >= source.segments.length) {
+                  quality = id
+                  requested = undefined
+                  continue
+                }
+              } else {
+                bytes = await chunk(choice, alt.segments[index], read)
+                read.throwIfAborted()
+              }
+            } catch {
+              if (!signal.aborted && !transfer.signal.aborted) { requested = undefined; onRejected(quality, id) }
+              continue
+            }
+            if (bytes && index >= 0) {
+              const anchor = alt.segments[index].time
+              // If the playhead caught up during download, try the next keyframe.
+              if (video.currentTime + (video.paused ? .01 : .25 * video.playbackRate) >= anchor) continue
+              requested = undefined
+              // Nothing is evicted until the replacement is ready. Keep the current GOP
+              // and the full audio buffer. This producer owns all video buffer mutations.
+              const ranges = buffer.buffered
+              if (ranges.length && ranges.end(ranges.length - 1) > anchor)
+                await updated(buffer, () => buffer.remove(anchor, Infinity))
+              signal.throwIfAborted()
+              await updated(buffer, () => buffer.appendBuffer(alt.init))
+              await updated(buffer, () => buffer.appendBuffer(bytes))
+              source = alt
+              row = choice
+              quality = id
+              next = index + 1
+              sinceSwitch = 0
+              mark(anchor, row)
+              continue
+            }
+          }
         }
         if (next >= source.segments.length) {
           ended.add(buffer)
@@ -172,7 +286,7 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
           await updated(buffer, () => buffer.remove(0, time - 18))
           continue
         }
-        if (picture && !quality && sinceSwitch >= 3 && speed) {
+        if (picture && requested === undefined && !quality && sinceSwitch >= 3 && speed) {
           const choice = selectTrack(rows, 0, speed * 0.65 / video.playbackRate)
           // Only switch aligned AVC representations at segment boundaries.
           if (choice !== row && row.codecs.startsWith('avc') && choice.codecs.startsWith('avc')
@@ -180,12 +294,12 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
             const alt = await get(choice).catch(() => null)
             const anchor = source.segments[next].time
             const index = alt && findSegment(alt.segments, anchor + 0.005)
-            if (!seek && alt && index != null && Math.abs(alt.segments[index].time - anchor) < .006) {
+            if (!seek && requested === undefined && alt && index != null && Math.abs(alt.segments[index].time - anchor) < .006) {
               await updated(buffer, () => buffer.appendBuffer(alt.init))
               source = alt
               row = choice
               next = index
-              onQuality(row)
+              mark(anchor, row)
             }
             sinceSwitch = 0
             continue
@@ -194,7 +308,7 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
         const t = performance.now()
         transfer = new AbortController()
         const bytes = await chunk(row, source.segments[next], AbortSignal.any([signal, transfer.signal]))
-          .catch(error => { if (!seek) throw error })
+          .catch(error => { if (!seek && !transfer?.signal.aborted) throw error })
         if (seek || !bytes) continue
         const bps = bytes.byteLength * 8000 / Math.max(1, performance.now() - t)
         speed = speed ? speed * .55 + bps * .45 : bps
@@ -206,9 +320,10 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
     function pump() {
       if (busy || signal.aborted || ended.has(buffer)) return
       busy = true
+      rerun = false
       void fill().catch(() => { if (!signal.aborted) onFailure() }).finally(() => {
         busy = false
-        if (seek && ready && !signal.aborted) pump()
+        if ((seek || rerun) && ready && !signal.aborted) pump()
       })
     }
     pumps.push(pump)
@@ -226,8 +341,20 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
     } catch { onFailure() }
   }, {once: true, signal})
   video.src = url
-  return () => {
-    controller.abort()
-    URL.revokeObjectURL(url)
+  return {
+    select(id: number, refreshed?: Track) {
+      if (signal.aborted || (requested ?? quality) === id) return
+      const i = rows.findIndex(r => r.id === id)
+      if (refreshed && refreshed.id === id && i >= 0) {
+        cache.delete(rows[i])
+        rows[i] = refreshed
+      }
+      requested = id
+      interrupt?.()
+    },
+    dispose() {
+      controller.abort()
+      URL.revokeObjectURL(url)
+    },
   }
 }

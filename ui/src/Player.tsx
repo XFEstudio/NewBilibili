@@ -1,13 +1,15 @@
 import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Check, ChevronDown, Expand, LoaderCircle, Maximize, Minimize, Pause, PictureInPicture2, Play,
   RefreshCw, Repeat1, Shrink, SkipForward, Volume2, VolumeX, X } from 'lucide-react'
+import { flushSync } from 'react-dom'
+import { activateMp4, prepareMp4, releaseMp4 } from './mp4Switch'
 import { api, request } from './bridge'
 import { useSession } from './context'
 import { DanmakuBar, DanmakuOverlay, useDanmaku } from './Danmaku'
 import { attachDash, playable, type Quality, type Streams } from './dash'
 import { EndScreen } from './EndScreen'
 import type { Video } from './types'
-import { leftArrow } from './leftArrow'
+import { rightArrow } from './rightArrow'
 import { duration } from './utils'
 import './player.css'
 
@@ -95,15 +97,18 @@ function useProgress(player: RefObject<HTMLVideoElement | null>, part: Part) {
 }
 
 export function Player({part, start, title, poster, next, related, autoNext}: PlayerProps) {
-  const player = useRef<HTMLVideoElement>(null)
+  const first = useRef<HTMLVideoElement>(null)
+  const second = useRef<HTMLVideoElement>(null)
+  const [slot, setSlot] = useState(0)
+  const player = slot === 0 ? first : second
   const root = useRef<HTMLDivElement>(null)
-  const left = useRef<ReturnType<typeof leftArrow> | null>(null)
+  const right = useRef<ReturnType<typeof rightArrow> | null>(null)
   const [boosting, setBoosting] = useState(false)
   const dm = useDanmaku(player, part.aid, part.cid)
   const {notify, profile, login} = useSession()
   const key = useProgress(player, part)
   const [source, setSource] = useState<'dash' | 'mp4'>('dash')
-  const [quality, setQuality] = useState(() => Number(localStorage.getItem('quality')) || 0)
+  const chooseQuality = useRef<((id: number) => void) | null>(null)
   const [current, setCurrent] = useState('')
   const [selected, setSelected] = useState(0)
   const [compatibility, setCompatibility] = useState(false)
@@ -150,19 +155,28 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
   }
   function choose(id: number) {
     setMenu('')
-    setQuality(id)
-    localStorage.setItem('quality', String(id))
+    if (id !== selected) chooseQuality.current?.(id)
   }
+  useEffect(() => {
+    // Only the off-screen --smoke-quality WebView supplies this local test object.
+    const probe = (window as Window & {__newbilibiliQualityProbe?: Record<string, unknown>}).__newbilibiliQualityProbe
+    if (!probe) return
+    Object.assign(probe, {choose, selected: () => selected, current: () => current,
+      list: () => options})
+    return () => {
+      for (const name of ['choose','selected','current','list']) delete probe[name]
+    }
+  }, [selected, current, options])
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]') ||
       e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && !e.target.closest('.deck'))) return
     const v = player.current!
     switch (e.key.toLowerCase()) {
       case ' ': case 'k': toggle(); break
-      case 'arrowleft': left.current?.down(e.repeat); break
-      case 'arrowright':
-        if (Number.isFinite(v.duration)) v.currentTime = clamp(v.currentTime + 5, v.duration)
+      case 'arrowleft':
+        if (Number.isFinite(v.duration)) v.currentTime = clamp(v.currentTime - 5, v.duration)
         break
+      case 'arrowright': right.current?.down(e.repeat); break
       case 'arrowdown': case 'arrowup':
         setMuted(false); setVolume(n => clamp(n + (e.key === 'ArrowUp' ? .05 : -.05), 1)); break
       case 'm': setMuted(!muted); break
@@ -180,31 +194,37 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
   })
   useEffect(() => {
     const v = player.current!
-    const hold = left.current = leftArrow(v, setBoosting)
+    const hold = right.current = rightArrow(v, setBoosting)
     const keydown = (e: KeyboardEvent) => shortcut(e)
-    const keyup = (e: KeyboardEvent) => { if (e.key === 'ArrowLeft') hold.up() }
+    const keyup = (e: KeyboardEvent) => { if (e.key === 'ArrowRight') hold.up() }
     const visibility = () => { if (document.hidden) hold.cancel() }
     window.addEventListener('keyup', keyup)
     window.addEventListener('blur', hold.cancel)
     v.addEventListener('emptied', hold.cancel)
     v.addEventListener('ended', hold.cancel)
+    v.addEventListener('pause', hold.cancel)
     document.addEventListener('visibilitychange', visibility)
-    const changed = () => setFull(!!document.fullscreenElement)
-    const dismiss = (e: PointerEvent) => { if (!(e.target as Element)?.closest('.player-options')) setMenu('') }
-    document.addEventListener('fullscreenchange', changed)
     window.addEventListener('keydown', keydown)
-    window.addEventListener('pointerdown', dismiss)
-    wake()
     return () => {
-      clearTimeout(timer.current)
       hold.cancel()
       window.removeEventListener('keyup', keyup)
       window.removeEventListener('blur', hold.cancel)
       v.removeEventListener('emptied', hold.cancel)
       v.removeEventListener('ended', hold.cancel)
+      v.removeEventListener('pause', hold.cancel)
       document.removeEventListener('visibilitychange', visibility)
-      document.removeEventListener('fullscreenchange', changed)
       window.removeEventListener('keydown', keydown)
+    }
+  }, [player])
+  useEffect(() => {
+    const changed = () => setFull(!!document.fullscreenElement)
+    const dismiss = (e: PointerEvent) => { if (!(e.target as Element)?.closest('.player-options')) setMenu('') }
+    document.addEventListener('fullscreenchange', changed)
+    window.addEventListener('pointerdown', dismiss)
+    wake()
+    return () => {
+      clearTimeout(timer.current)
+      document.removeEventListener('fullscreenchange', changed)
       window.removeEventListener('pointerdown', dismiss)
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
       void api.compact(false).catch(() => {})
@@ -212,7 +232,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
   }, [])
   useEffect(() => {
     const v = player.current!
-    left.current?.cancel()
+    right.current?.cancel()
     v.defaultPlaybackRate = v.playbackRate = speed
     localStorage.setItem('speed', String(speed))
   }, [speed])
@@ -222,8 +242,12 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
   }, [volume])
 
   useEffect(() => {
-    const v = player.current!
-    let disposed = false, detach: (() => void) | undefined
+    // The source session survives quality changes. Only navigation, a retry or
+    // explicitly changing the playback route should tear down the media element.
+    let v = player.current!
+    const quality = Number(localStorage.getItem('quality')) || 0
+    let disposed = false, dash: ReturnType<typeof attachDash> | undefined
+    let switching: AbortController | undefined
     let mp4: string[] = []
     let check = 0
     const armTimeout = () => {
@@ -258,13 +282,79 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
       if (autoplay.current) void v.play().catch(() => { if (!disposed) setWaiting(false) })
       else setWaiting(false)
     }
+    function bind(el: HTMLVideoElement) {
+      el.addEventListener('loadedmetadata', loaded)
+      el.addEventListener('error', fail)
+      el.addEventListener('waiting', armTimeout)
+      el.addEventListener('seeking', armTimeout)
+    }
+    function unbind(el: HTMLVideoElement) {
+      el.removeEventListener('loadedmetadata', loaded)
+      el.removeEventListener('error', fail)
+      el.removeEventListener('waiting', armTimeout)
+      el.removeEventListener('seeking', armTimeout)
+      clearTimeout(check)
+    }
+    function saveSelection(id: number) {
+      setSelected(id)
+      localStorage.setItem('quality', String(id))
+    }
+    const streams = (quality: number, mp4: boolean) =>
+      request<Streams>('streams', {cid: part.cid, bvid: part.bvid, epId: part.epId, quality, mp4})
+
+    function bindMp4(data: Streams, id: number) {
+      let previous = id
+      let actual = data.quality
+      setCurrent(data.label)
+      setSelected(id)
+      setOptions(data.qualities.length ? data.qualities : [{id: data.quality, label: data.label}])
+      chooseQuality.current = async choice => {
+        switching?.abort()
+        const {signal} = switching = new AbortController()
+        setSelected(choice)
+        if (choice === previous || choice === actual) {
+          previous = choice
+          saveSelection(choice)
+          return
+        }
+        try {
+          const target = await streams(choice, true)
+          if (signal.aborted || disposed) return
+          if (choice && choice !== target.quality) throw Error('当前账号可播放 ' + target.label)
+          if (target.quality !== actual) {
+            const standby = v === first.current ? second.current! : first.current!
+            const backups = await prepareMp4(v, standby, target.mp4, signal)
+            if (signal.aborted || disposed) return
+            right.current?.cancel()
+            const old = v
+            unbind(old)
+            activateMp4(old, standby)
+            v = standby
+            bind(v)
+            mp4 = backups
+            actual = target.quality
+            flushSync(() => {
+              setSlot(v === first.current ? 0 : 1)
+              setPlaying(!v.paused)
+              setWaiting(false)
+              setCurrent(target.label)
+            })
+            releaseMp4(old)
+          }
+          saveSelection(choice)
+          previous = choice
+        } catch (error) {
+          if (signal.aborted || disposed) return
+          setSelected(previous)
+          notify((error as Error).message || '无法切换清晰度，已保留原画质')
+        }
+      }
+    }
     setError('')
     setWaiting(true)
-    v.addEventListener('loadedmetadata', loaded)
-    v.addEventListener('error', fail)
-    v.addEventListener('waiting', armTimeout)
-    v.addEventListener('seeking', armTimeout)
-    void request<Streams>('streams', {cid: part.cid, bvid: part.bvid, epId: part.epId, quality, mp4: direct})
+    setOptions([])
+    bind(v)
+    void streams(quality, direct)
       .then(data => {
         if (disposed) return
         armTimeout()
@@ -272,37 +362,54 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
         if (data.mp4.length) {
           direct = true
           mp4 = [...data.mp4]
-          setCurrent(data.label)
-          setSelected(quality ? data.quality : 0)
-          setOptions(data.qualities.length ? data.qualities : [{id: data.quality, label: data.label}])
+          bindMp4(data, quality ? data.quality : 0)
           if (quality && quality !== data.quality) notify('当前账号可播放 ' + data.label)
           v.src = mp4.shift()!
         } else {
           const rows = playable(data.video, true)
           if (!rows.length) { fail(); return }
-          setOptions(rows)
+          setOptions(rows.map(({id, label, width, height}) => ({id, label, width, height})))
           const chosen = rows.some(row => row.id === quality) ? quality : 0
           setSelected(chosen)
           if (quality && !chosen) notify('当前视频没有所选画质，已自动选择')
-          detach = attachDash(v, data, chosen, position.current, track => {
+          let selection = 0
+          let retried = false
+          dash = attachDash(v, data, chosen, position.current, track => {
             if (!disposed) setCurrent(track.label)
-          }, fail)
+          }, fail, async (previous, attempted) => {
+            if (disposed) return
+            // A particular CDN can be down, or a signed URL may have expired.
+            // Keep the working track running while refreshing the manifest once.
+            if (!retried && attempted && attempted !== previous) {
+              const requestId = selection
+              retried = true
+              const replacement = await streams(attempted, false)
+                .then(fresh => playable(fresh.video, true).find(row => row.id === attempted))
+                .catch(() => undefined)
+              if (disposed || requestId !== selection) return
+              if (replacement) { dash?.select(attempted, replacement); return }
+            }
+            saveSelection(previous)
+            notify('新画质暂不可用，已保留原来的播放线路')
+          })
+          chooseQuality.current = id => {
+            selection++
+            retried = false
+            saveSelection(id)
+            dash?.select(id)
+          }
         }
       }).catch(e => { if (!disposed) { setError(e.message); setWaiting(false) } })
     return () => {
       disposed = true
       remember()
-      detach?.()
-      v.removeEventListener('loadedmetadata', loaded)
-      v.removeEventListener('error', fail)
-      v.removeEventListener('waiting', armTimeout)
-      v.removeEventListener('seeking', armTimeout)
-      clearTimeout(check)
-      v.pause()
-      v.removeAttribute('src')
-      v.load()
+      chooseQuality.current = null
+      switching?.abort()
+      dash?.dispose()
+      unbind(v)
+      releaseMp4(v)
     }
-  }, [part, quality, retry, key, source, notify])
+  }, [part, retry, key, source, notify])
 
   const hidden = !ended && playing && idle && !menu && !waiting && !error
   return <div className={'cinema' + (wide ? ' theater' : '') + (mini ? ' mini' : '') +
@@ -311,7 +418,10 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
       <button onClick={compact}><Shrink size={15}/>还原</button>
       <button title="关闭窗口" onClick={() => void api.windowCommand('close')}><X size={16}/></button></div>}
     <div className="screen">
-      <video ref={player} poster={poster} muted={muted} loop={loop} playsInline preload="auto"
+      {(compatibility ? [slot, 1 - slot] : [slot]).map(index => index !== slot ?
+        <video key={index} className="standby" aria-hidden muted playsInline preload="none"
+          ref={index === 0 ? first : second}/> :
+        <video key={index} ref={player} poster={poster} muted={muted} loop={loop} playsInline preload="auto"
         onClick={toggle} onDoubleClick={fullscreen}
         onSeeking={() => setEnded(false)} onEmptied={() => setEnded(false)}
         onPlay={() => { setEnded(false); setPlaying(true) }} onPause={() => { setPlaying(false); setWaiting(false) }}
@@ -324,7 +434,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
           setMenu('')
           setEnded(true)
           wake()
-        }}/>
+        }}/>)}
       <DanmakuOverlay state={dm}/>
       {boosting && <div className="boost-indicator" role="status"><SkipForward size={16}/>3× 快进中</div>}
       {error ? <div className="video-failure"><p>{error}</p><div className="row">

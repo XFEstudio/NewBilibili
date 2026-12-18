@@ -1,13 +1,13 @@
 // Wait until keyup to seek. Windows auto-repeat must not turn a hold into repeated seeks.
 export const holdDelay = 300
-export function leftArrow(video: HTMLVideoElement, indicator: (active: boolean) => void) {
+export function rightArrow(video: HTMLVideoElement, indicator: (active: boolean) => void) {
   let pending: ReturnType<typeof setTimeout> | undefined
   let boosting = false
   let resumePause = false
   let rate = 1
 
   function down(repeat: boolean) {
-    if (repeat || pending !== undefined || boosting || !Number.isFinite(video.duration)) return
+    if (repeat || pending !== undefined || boosting || video.ended || !Number.isFinite(video.duration)) return
     pending = setTimeout(() => {
       pending = undefined
       if (video.ended || !video.src) return
@@ -24,12 +24,13 @@ export function leftArrow(video: HTMLVideoElement, indicator: (active: boolean) 
     if (pending !== undefined) {
       clearTimeout(pending)
       pending = undefined
-      if (allowTap && Number.isFinite(video.duration)) video.currentTime = Math.max(0, video.currentTime - 5)
+      if (allowTap && !video.ended && Number.isFinite(video.duration))
+        video.currentTime = Math.min(video.duration, video.currentTime + 5)
     }
     if (!boosting) return
     boosting = false
     video.playbackRate = rate
-    if (resumePause) video.pause()
+    if (resumePause && !video.paused) video.pause()
     indicator(false)
   }
 

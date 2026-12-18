@@ -8,7 +8,7 @@ internal sealed partial class AppWindow : Form
 {
     private readonly WebView2 _app = new() { Dock = DockStyle.Fill, AllowExternalDrop = false };
     private readonly string? _capture, _playback;
-    private readonly bool _dualProbe, _endProbe;
+    private readonly PlaybackProbe _probe;
     private readonly CancellationTokenSource _closing = new();
     private ClientBridge? _bridge;
     private bool _dark;
@@ -19,12 +19,11 @@ internal sealed partial class AppWindow : Form
 
     public int ExitCode { get; private set; }
 
-    public AppWindow(string? capture, string? playback, bool dualProbe = false, bool endProbe = false)
+    public AppWindow(string? capture, string? playback, PlaybackProbe probe = PlaybackProbe.Play)
     {
         _capture = capture;
         _playback = playback;
-        _dualProbe = dualProbe;
-        _endProbe = endProbe;
+        _probe = probe;
         Text = "NewBilibili";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.White;
@@ -98,7 +97,7 @@ internal sealed partial class AppWindow : Form
             }
             if (_playback != null && _capture != null)
             {
-                if (_dualProbe)
+                if (_probe == PlaybackProbe.Dual)
                 {
                     web.Navigate(BrowserPolicy.Home);
                     ExitCode = await ProbePairAsync(_playback, _capture, ct) ? 0 : 3;
@@ -107,9 +106,15 @@ internal sealed partial class AppWindow : Form
                 }
                 var route = _playback.StartsWith("ep") ? "https://www.bilibili.com/bangumi/play/" + _playback :
                     _playback.StartsWith("live") ? "https://live.bilibili.com/" + _playback[4..] : _playback;
+                if (_probe == PlaybackProbe.Quality)
+                    await web.AddScriptToExecuteOnDocumentCreatedAsync("window.__newbilibiliQualityProbe = {}");
                 web.Navigate(BrowserPolicy.Home + "#" + route);
-                var passed = _endProbe ? await EndCapture.RunAsync(web, _capture, ct)
-                    : await SmokeCapture.PlayAsync(web, _capture, ct);
+                var passed = _probe switch
+                {
+                    PlaybackProbe.End => await EndCapture.RunAsync(web, _capture, ct),
+                    PlaybackProbe.Quality => await QualityCapture.RunAsync(web, _capture, ct),
+                    _ => await SmokeCapture.PlayAsync(web, _capture, ct)
+                };
                 ExitCode = passed ? 0 : 3;
                 Close();
                 return;

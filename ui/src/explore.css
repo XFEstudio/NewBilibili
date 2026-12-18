@@ -23,7 +23,8 @@
   border-radius: 14px;
   overflow: hidden;
 }
-.ex-broadcast video { display: block; width: 100%; height: 100%; }
+.ex-broadcast video, .ex-stream { display: block; width: 100%; height: 100%; }
+.ex-stream .ex-preparing { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 .ex-broadcast video::cue { color: white; }
 .ex-broadcast [role=alert] {
   position: absolute;

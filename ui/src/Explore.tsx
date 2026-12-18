@@ -6,7 +6,7 @@ import { api, request } from './bridge'
 import { Avatar, Cards } from './Cards'
 import { useSession } from './context'
 import { cachedUploads } from './exploreHistory'
-import { playRoom } from './exploreLive'
+import { roomPlayer } from './exploreLive'
 import { PageTrail } from './pagination'
 import type { Creator, Page, Video } from './types'
 import { age, formatCount, spaceUrl, thumbnail, videoUrl } from './utils'
@@ -227,33 +227,61 @@ function LiveChat({id}: {id: number}) {
 
 type Stream = {roomId: number; mid: number; current: number; urls: string[]; qualities: {id: number; label: string}[]}
 function Room({id}: {id: number}) {
-  const {open} = useSession()
-  const [quality, setQuality] = useState('')
+  const {open, notify} = useSession()
+  const [target, setTarget] = useState('')
+  const [active, setActive] = useState<Stream>()
   const about = useResource<{title: string; cover: string; area: string}>({source: 'live', id})
-  const stream = useResource<Stream>({source: 'room', id, query: quality})
+  const stream = useResource<Stream>({source: 'room', id, query: ''})
   const [error, setError] = useState('')
-  const video = useRef<HTMLVideoElement>(null)
-  const data = stream.data
-  useEffect(() => {
+  const host = useRef<HTMLDivElement>(null)
+  const player = useRef<ReturnType<typeof roomPlayer> | null>(null)
+  const data = active ?? stream.data
+  useLayoutEffect(() => {
     setError('')
-    if (!video.current || !data) return
-    return playRoom(video.current, data.urls, setError)
-  }, [data])
+    setActive(undefined)
+    setTarget('')
+    if (!host.current || !stream.data) return
+    const session = player.current = roomPlayer(host.current, stream.data.urls, setError)
+    return () => { session.dispose(); player.current = null }
+  }, [stream.data])
+  useEffect(() => {
+    if (about.data?.cover) player.current?.poster(about.data.cover)
+  }, [stream.data, about.data])
+  useLayoutEffect(() => {
+    const session = player.current
+    if (!target || !session) return
+    let canceled = false, cancel: (() => void) | undefined
+    function reject() {
+      if (canceled) return
+      setTarget('')
+      notify('所选直播画质暂不可用，已保留当前画质。')
+    }
+    void request<Stream>('explore', {source: 'room', id, query: target}).then(next => {
+      if (canceled) return
+      if (next.current !== Number(target) || !next.urls.length) return reject()
+      cancel = session.switchTo(next.urls, () => {
+        setActive(next)
+        setTarget('')
+        setError('')
+      }, reject)
+    }).catch(reject)
+    return () => { canceled = true; cancel?.() }
+  }, [id, target, notify, stream.data])
   return <div className="ex-room">
     <Header title={about.data?.title || '直播间 ' + id} resource={stream}/>
     {!data ? <Status {...stream}/> : <>
       <div className="ex-broadcast">
-        <video controls playsInline ref={video} poster={about.data?.cover || undefined} aria-label="直播播放器"/>
+        <div className="ex-stream" ref={host}/>
         {error && <div role="alert">{error}<button className="primary" onClick={stream.reload}>重新连接</button></div>}
       </div>
       <div className="row ex-room-info">
         <span><Radio size={17}/>直播中</span>
         <span className="truncate">{about.data?.area} · 房间号 {id}</span>
         {data.mid > 0 && <button className="text-btn" onClick={() => open(spaceUrl(data.mid))}>主播空间<ChevronRight size={14}/></button>}
+        {target && <LoaderCircle size={15} className="spin" aria-label="正在切换画质"/>}
         <Tabs tabs={data.qualities.map(q => [String(q.id), q.label])} value={String(data.current)}
-          change={next => { if (Number(next) !== data.current) next === quality ? stream.reload() : setQuality(next) }}/>
+          change={next => setTarget(Number(next) === data.current ? '' : next)}/>
       </div>
-      {quality && Number(quality) !== data.current && <p className="ex-sub">当前账号或线路暂不支持所选清晰度，已使用可用画质。</p>}
       {!error && <LiveChat id={data.roomId || id}/>}
     </>}
   </div>

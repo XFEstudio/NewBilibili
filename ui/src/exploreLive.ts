@@ -1,7 +1,6 @@
 import type Hls from 'hls.js'
 
-/** Reuse the same video element while switching line or quality. Stop fetching and release
- * the media source immediately on navigation; the HLS engine is loaded only when needed. */
+/** Reuse one element across CDN retries for the same HLS stream. */
 export function playRoom(video: HTMLVideoElement, urls: string[], fail: (message: string) => void) {
   let player: Hls | undefined
   let closed = false
@@ -46,5 +45,85 @@ export function playRoom(video: HTMLVideoElement, urls: string[], fail: (message
   return () => {
     closed = true
     reset()
+  }
+}
+
+/** A room owns its video elements. The next HLS session is muted until it has frames
+ * to present. Canceling a pending handoff never touches the visible player. */
+export function roomPlayer(host: HTMLElement, urls: string[], fail: (message: string) => void) {
+  const create = () => {
+    const video = document.createElement('video')
+    video.playsInline = true
+    video.controls = true
+    video.setAttribute('aria-label', '直播播放器')
+    return video
+  }
+  let current = host.appendChild(create())
+  let release = playRoom(current, urls, fail)
+  let cancel: (() => void) | undefined
+  function switchTo(next: string[], commit: () => void, reject: () => void) {
+    cancel?.()
+    const video = create()
+    video.muted = true
+    video.className = 'ex-preparing'
+    video.setAttribute('aria-hidden', 'true')
+    video.tabIndex = -1
+    host.appendChild(video)
+    let done = false
+    const timer = setTimeout(unavailable, 16000)
+    const dispose = playRoom(video, next, message => {
+      if (current === video) fail(message)
+      else unavailable()
+    })
+    function complete() {
+      done = true
+      clearTimeout(timer)
+      video.removeEventListener('playing', ready)
+      video.removeEventListener('canplay', ready)
+      cancel = undefined
+    }
+    function abort() {
+      if (done) return
+      complete()
+      dispose()
+      video.remove()
+    }
+    function unavailable() {
+      if (done) return
+      abort()
+      reject()
+    }
+    function ready(event: Event) {
+      if (done || video.readyState < 3 || (!current.paused && event.type !== 'playing')) return
+      if (document.fullscreenElement === current || document.pictureInPictureElement === current) {
+        unavailable()
+        return
+      }
+      complete()
+      const muted = current.muted
+      video.volume = current.volume
+      video.playbackRate = current.playbackRate
+      if (current.paused) video.pause()
+      current.muted = true
+      video.className = ''
+      video.removeAttribute('aria-hidden')
+      video.removeAttribute('tabindex')
+      const previous = current
+      current = video
+      video.muted = muted
+      release()
+      previous.remove()
+      release = dispose
+      commit()
+    }
+    cancel = abort
+    video.addEventListener('playing', ready)
+    video.addEventListener('canplay', ready)
+    return abort
+  }
+  return {
+    switchTo,
+    poster: (url: string) => { current.poster = url },
+    dispose() { cancel?.(); release(); current.remove() },
   }
 }
