@@ -1,0 +1,237 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  ArrowUp, Bell, ChevronLeft, ChevronRight, Clapperboard, Clock3, Flame, Heart,
+  History, House, LoaderCircle, LogIn, LogOut, Menu, Moon, PanelLeftClose, Radio,
+  Search, Settings2, Star, Sun, Trophy, UserRound, UsersRound, X, type LucideIcon,
+} from 'lucide-react'
+import { api } from './bridge'
+import { Avatar } from './Cards'
+import { SessionContext } from './context'
+import { Settings } from './preferences'
+import type { Profile } from './types'
+import { parseVideo, readPrefs, spaceUrl, type Prefs } from './utils'
+import { Collection, Home, names, type Library } from './Views'
+import logo from './logo.svg'
+import './styles.css'
+
+type PageName = Library | 'home' | 'settings'
+type Route = { page: PageName; query: string }
+const first: Route = {page: 'home', query: ''}
+const guest: Profile = { loggedIn: false, name: '', avatar: '', level: 0, mid: 0 }
+const pages: Record<PageName, string> = {...names, home: '首页推荐', settings: '偏好设置'}
+const mainNav: [PageName, LucideIcon][] = [['home', House], ['following', Heart], ['popular', Flame], ['rank', Trophy]]
+const personalNav: [PageName, LucideIcon][] = [['later', Clock3], ['history', History], ['favorites', Star], ['creators', UsersRound]]
+
+function App() {
+  const [profile, setProfile] = useState<Profile>()
+  const [error, setError] = useState('')
+  const seq = useRef(0)
+  const load = useCallback(() => {
+    const id = ++seq.current
+    setProfile(undefined)
+    setError('')
+    void api.profile().then(result => {
+      if (seq.current === id) setProfile(result)
+    }).catch(e => {
+      if (seq.current === id) {
+        setProfile(guest)
+        setError(e.message)
+      }
+    })
+  }, [])
+  useEffect(() => {
+    const off = api.on('authChanged', load)
+    load()
+    return off
+  }, [load])
+  if (!profile) return <div className="splash"><img src={logo} alt="NewBilibili"/><LoaderCircle className="spin"/></div>
+  return <Desktop key={profile.mid} profile={profile} error={error} retry={load} />
+}
+
+function Desktop({profile, error, retry}: {profile: Profile; error: string; retry: () => void}) {
+  const key = 'preferences.' + profile.mid
+  const [prefs, setPrefs] = useState<Prefs>(() => {
+    const values = readPrefs(key)
+    if (!localStorage.getItem(key)) values.ratio = readPrefs('preferences.0').ratio
+    return values
+  })
+  const [dark, setDark] = useState(() => localStorage.getItem('dark') === 'true')
+  const [compact, setCompact] = useState(() => localStorage.getItem('compact') === 'true')
+  const [routes, setRoutes] = useState([first])
+  const [index, setIndex] = useState(0)
+  const {page, query} = routes[index]
+  const [search, setSearch] = useState('')
+  const [profileMenu, setProfileMenu] = useState(false)
+  const [toast, setToast] = useState('')
+  const [isScrolled, setScrolled] = useState(false)
+  const [later, updateLater] = useState(new Set<string>())
+  const busyLater = useRef(new Set<string>())
+  const main = useRef<HTMLElement>(null)
+  const homeScroll = useRef(0)
+  const input = useRef<HTMLInputElement>(null)
+  const account = useRef<HTMLDivElement>(null)
+  const timer = useRef(0)
+
+  const notify = useCallback((text: string) => {
+    clearTimeout(timer.current)
+    setToast(text)
+    timer.current = window.setTimeout(() => setToast(''), 3000)
+  }, [])
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    localStorage.setItem('dark', String(dark))
+    void api.theme(dark).catch(() => {})
+  }, [dark])
+  useEffect(() => { localStorage.setItem('compact', String(compact)) }, [compact])
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify(prefs)) }
+    catch { notify('本地存储空间不足，偏好仅在本次运行生效。') }
+  }, [key, prefs, notify])
+  useEffect(() => {
+    function dismiss(e: PointerEvent) {
+      if (!account.current?.contains(e.target as Node)) setProfileMenu(false)
+    }
+    function shortcuts(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setProfileMenu(false)
+        input.current?.blur()
+      }
+      if ((e.ctrlKey && e.key === 'k') || (e.key === '/' && !(e.target instanceof HTMLInputElement))) {
+        e.preventDefault()
+        input.current?.focus()
+        input.current?.select()
+      }
+    }
+    window.addEventListener('pointerdown', dismiss)
+    window.addEventListener('keydown', shortcuts)
+    return () => {
+      window.removeEventListener('pointerdown', dismiss)
+      window.removeEventListener('keydown', shortcuts)
+      clearTimeout(timer.current)
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    if (main.current) main.current.scrollTop = page === 'home' ? homeScroll.current : 0
+    setSearch(query)
+    setProfileMenu(false)
+  }, [index, page, query])
+  function go(next: PageName, term = '') {
+    if (page === next && query === term) {
+      main.current?.scrollTo({top: 0, behavior: 'smooth'})
+      return
+    }
+    const trail = [...routes.slice(0, index + 1), {page: next, query: term}].slice(-40)
+    setRoutes(trail)
+    setIndex(trail.length - 1)
+  }
+  const save = (values: Partial<Prefs>) => setPrefs(p => ({...p, ...values}))
+  const showError = (e: Error) => notify(e.message)
+  const open = (url: string, external = false) => { void api.open(url, external).catch(showError) }
+  const login = () => { void api.login().catch(showError) }
+  async function setLater(bvid: string, add: boolean) {
+    if (!profile.loggedIn) { login(); return false }
+    if (busyLater.current.has(bvid)) return false
+    busyLater.current.add(bvid)
+    try {
+      await api.later(bvid, add)
+      updateLater(items => {
+        const copy = new Set(items)
+        if (add) copy.add(bvid)
+        else copy.delete(bvid)
+        return copy
+      })
+      notify(add ? '已加入稍后再看' : '已移出稍后再看')
+      return true
+    } catch (e) {
+      showError(e as Error)
+      return false
+    } finally { busyLater.current.delete(bvid) }
+  }
+  function navButton([name, Icon]: [PageName, LucideIcon]) {
+    return <button key={name} className={'nav-item' + (page === name ? ' selected' : '')} title={pages[name]}
+      aria-current={page === name ? 'page' : undefined} onClick={() => go(name)}>
+      <Icon/><span>{pages[name]}</span>
+    </button>
+  }
+
+  return <SessionContext.Provider value={{profile, prefs, save, login, open, notify, later, setLater}}>
+    <div className={'desktop' + (compact ? ' compact' : '')}>
+      <aside>
+        <button className="brand" onClick={() => go('home')} title="NewBilibili">
+          <img src={logo} alt=""/><strong>NewBilibili</strong>
+        </button>
+        <nav>
+          {mainNav.map(navButton)}
+          <button className="nav-item" title="直播" onClick={() => open('https://live.bilibili.com/')}><Radio/><span>直播</span></button>
+          <button className="nav-item" title="番剧影视" onClick={() => open('https://www.bilibili.com/bangumi/')}><Clapperboard/><span>番剧影视</span></button>
+          <div className="rule" />
+          <div className="nav-label">我的</div>
+          {personalNav.map(navButton)}
+        </nav>
+        <div className="nav-foot">
+          {navButton(['settings', Settings2])}
+        </div>
+      </aside>
+      <div className="workspace">
+        <header>
+          <div className="controls">
+            <button className="icon collapse" onClick={() => setCompact(!compact)} title={compact ? '展开侧边栏' : '收起侧边栏'}>
+              {compact ? <Menu/> : <PanelLeftClose/>}
+            </button>
+            <button className="icon" disabled={!index} onClick={() => setIndex(index - 1)} title="后退"><ChevronLeft/></button>
+            <button className="icon" disabled={index + 1 === routes.length} onClick={() => setIndex(index + 1)} title="前进"><ChevronRight/></button>
+          </div>
+          <form className="search" onSubmit={e => {
+            e.preventDefault()
+            const term = search.trim()
+            if (!term) { input.current?.focus(); return }
+            input.current?.blur()
+            const video = parseVideo(term)
+            if (video) open(video)
+            else go('search', term)
+          }}>
+            <button title="搜索"><Search size={19}/></button>
+            <input ref={input} maxLength={256} value={search} placeholder="搜索视频、UP 主或粘贴 BV 号" aria-label="搜索视频"
+              onChange={e => setSearch(e.target.value)}/>
+            {search ? <button type="button" title="清空" onClick={() => { setSearch(''); input.current?.focus() }}><X size={16}/></button> :
+              <kbd>/</kbd>}
+          </form>
+          <div className="actions">
+            <button className="icon" title={dark ? '浅色模式' : '深色模式'} onClick={() => setDark(!dark)}>{dark ? <Sun/> : <Moon/>}</button>
+            <button className="icon" title="消息中心" onClick={() => open('https://message.bilibili.com/')}><Bell/></button>
+            <span className="divider"/>
+            {!profile.loggedIn ? <button className="login" onClick={login}><LogIn size={17}/>登录</button> :
+              <div ref={account} className="account">
+                <button title={profile.name} onClick={() => setProfileMenu(!profileMenu)}>
+                  <Avatar url={profile.avatar} name={profile.name}/>
+                </button>
+                {profileMenu && <div className="popup user-menu" onClick={() => setProfileMenu(false)}>
+                  <div className="user-name truncate">{profile.name} · LV{profile.level}</div>
+                  <button onClick={() => open(spaceUrl(profile.mid))}><UserRound/>个人空间</button>
+                  <button onClick={() => open('https://account.bilibili.com/')}><Settings2/>账号管理</button>
+                  <hr/>
+                  <button onClick={() => void api.logout().catch(showError)}><LogOut/>退出本机登录</button>
+                </div>}
+              </div>}
+          </div>
+        </header>
+        {error && <div className="notice session-error">账号状态获取失败，已进入游客模式。{error}<button onClick={retry}>重试</button></div>}
+        <main ref={main} onScroll={e => {
+          const top = e.currentTarget.scrollTop
+          if (page === 'home') homeScroll.current = top
+          setScrolled(top > 480)
+        }}>
+          <Home visible={page === 'home'} />
+          {page === 'settings' ? <Settings {...{prefs, save}}/> :
+            page !== 'home' && <Collection key={page + ':' + query} source={page} query={query}/>}
+        </main>
+        {isScrolled && <button className="up" title="回到顶部" onClick={() => main.current?.scrollTo({top: 0, behavior: 'smooth'})}><ArrowUp/></button>}
+        {toast && <div className="toast" role="status">{toast}</div>}
+      </div>
+    </div>
+  </SessionContext.Provider>
+}
+
+createRoot(document.getElementById('root')!).render(<App />)
