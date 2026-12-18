@@ -21,27 +21,26 @@ internal sealed class SitePanel : UserControl
         TextAlign = ContentAlignment.MiddleLeft, Text = "正在打开哔哩哔哩…"
     };
     private readonly ToolTip _tips = new();
-    private readonly System.Windows.Forms.Timer _loginMonitor = new() { Interval = 1000 };
 
     public SitePanel(AppWindow window, bool dark)
     {
         _window = window;
         Dock = DockStyle.Fill;
-        BackColor = dark ? Color.FromArgb(20, 22, 28) : Color.White;
-        ForeColor = dark ? Color.WhiteSmoke : Color.FromArgb(47, 55, 72);
+        BackColor = dark ? Color.FromArgb(24, 22, 27) : Color.White;
+        ForeColor = dark ? Color.WhiteSmoke : Color.FromArgb(54, 48, 58);
         _bar = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             Height = window.LogicalToDeviceUnits(44),
             Padding = new Padding(window.LogicalToDeviceUnits(6), 0, window.LogicalToDeviceUnits(6), 0),
             ColumnCount = 11, RowCount = 1,
-            BackColor = dark ? BackColor : Color.FromArgb(246, 248, 251)
+            BackColor = dark ? BackColor : Color.FromArgb(252, 248, 250)
         };
         for (var i = 0; i < _bar.ColumnCount; i++)
             _bar.ColumnStyles.Add(i == 4 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.AutoSize));
 
         var leave = Button("返回客户端", "关闭当前页面并返回客户端", () => _window.LeaveSite());
-        leave.ForeColor = dark ? Color.FromArgb(117, 176, 255) : Color.FromArgb(24, 112, 235);
+        leave.ForeColor = dark ? Color.FromArgb(255, 138, 180) : Color.FromArgb(204, 41, 104);
         _back = Button("后退", "后退", () => { if (_web.CanGoBack) _web.GoBack(); });
         _forward = Button("前进", "前进", () => { if (_web.CanGoForward) _web.GoForward(); });
         _back.Enabled = _forward.Enabled = false;
@@ -60,7 +59,6 @@ internal sealed class SitePanel : UserControl
         Controls.Add(_web);
         Controls.Add(_bar);
         _web.KeyDown += OnWebKeyDown;
-        _loginMonitor.Tick += OnCheckLogin;
     }
 
     private Button CaptionButton(string glyph, string name, string command)
@@ -113,7 +111,7 @@ internal sealed class SitePanel : UserControl
         return button;
     }
 
-    public async Task OpenAsync(CoreWebView2Environment environment, string address, bool login)
+    public async Task OpenAsync(CoreWebView2Environment environment, string address)
     {
         await _web.EnsureCoreWebView2Async(environment);
         if (IsDisposed) return;
@@ -145,24 +143,6 @@ internal sealed class SitePanel : UserControl
         };
         core.WindowCloseRequested += (_, _) => BeginInvoke(_window.LeaveSite);
         core.Navigate(address);
-        if (login) _loginMonitor.Start();
-    }
-
-    private async void OnCheckLogin(object? sender, EventArgs e)
-    {
-        _loginMonitor.Stop();
-        try
-        {
-            if (await _window.LoginSucceededAsync())
-            {
-                // Allow the official page to finish writing all of its sign-in cookies.
-                await Task.Delay(750);
-                if (!IsDisposed) _window.LeaveSite();
-                return;
-            }
-        }
-        catch (Exception) { /* The page can still be closed manually. */ }
-        if (!IsDisposed) _loginMonitor.Start();
     }
 
     private void OnWebKeyDown(object? sender, KeyEventArgs e)
@@ -206,7 +186,6 @@ internal sealed class SitePanel : UserControl
     {
         if (disposing)
         {
-            _loginMonitor.Dispose();
             _tips.Dispose();
         }
         base.Dispose(disposing);

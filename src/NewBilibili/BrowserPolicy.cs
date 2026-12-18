@@ -7,7 +7,6 @@ internal static class BrowserPolicy
 {
     public const string Host = "app.newbilibili.local";
     public const string Home = "https://" + Host + "/index.html";
-    public const string Login = "https://passport.bilibili.com/login?gourl=https%3A%2F%2Fwww.bilibili.com%2F";
     public const string Api = "https://api.bilibili.com/";
 
     public static bool IsAppPage(string source) =>

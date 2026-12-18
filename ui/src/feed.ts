@@ -34,6 +34,7 @@ function newBatch() {
     videos: new Map<string, Card>(),
     authors: new Set<number>(),
     size: PAGE_SIZE,
+    previousCount: 0,
     pending: undefined as Promise<FeedSnapshot> | undefined,
   }
 }
@@ -73,16 +74,19 @@ export class Feed {
 
   setRatio(ratio: number) {
     this.ratio = clamp(ratio)
+    this.batch.previousCount = 0
     return this.snapshot()
   }
 
   setFilters(filters: Partial<Filters>) {
     this.filter = makeFilter(filters)
+    this.batch.previousCount = 0
     return this.snapshot()
   }
 
   setFollowing(ids: number[]) {
     this.followingIds = new Set(ids)
+    this.batch.previousCount = 0
     return this.snapshot()
   }
 
@@ -133,14 +137,15 @@ export class Feed {
     const moreD = p < 100 && (d < discover.length || this.batch.discover.cursor !== null)
     const hasMore = moreF || (moreD && (!f || f >= quota(items.length + 1)))
     let notice = ''
-    if (!pending && p < 100 && this.batch.discover.failed && !d) {
-      notice = f ? '发现视频加载失败，暂时只展示关注投稿。' : '视频加载失败，请稍后重试。'
-    } else if (!pending && p > 0 && this.batch.following.failed) {
+    if (!pending && d < size - quota(size) && this.batch.discover.failed) {
+      notice = f && !d ? '发现视频加载失败，暂时只展示关注投稿。' : '发现视频加载失败，请稍后重试。'
+    } else if (!pending && f < quota(size) && this.batch.following.failed) {
       notice = !f && d ? '关注投稿加载失败，暂时展示发现视频。' : '关注投稿加载失败，请稍后重试。'
     } else if (!pending && !items.length && !hasMore) {
       notice = p === 100 ? '暂无符合条件的关注投稿。' : '暂无符合条件的视频。'
-    } else if (!pending && !items.length && (this.batch.following.visited.size || this.batch.discover.visited.size)) {
-      notice = '本批没有符合条件的视频，可继续加载。'
+    } else if (!pending && hasMore && items.length <= this.batch.previousCount &&
+        (this.batch.following.visited.size || this.batch.discover.visited.size)) {
+      notice = '连续多页没有新视频，请稍后重试或调整筛选条件。'
     }
     return { items, ratio: this.ratio, followCount: f, hasMore, loading: !!pending, notice }
   }
@@ -157,7 +162,13 @@ export class Feed {
   }
 
   loadMore() {
-    if (!this.batch.pending && this.snapshot().hasMore) this.batch.size += PAGE_SIZE
+    if (!this.batch.pending) {
+      const {items, hasMore} = this.snapshot()
+      if (hasMore) {
+        this.batch.previousCount = items.length
+        this.batch.size += PAGE_SIZE
+      }
+    }
     return this.fill()
   }
 

@@ -9,6 +9,7 @@ import { api } from './bridge'
 import { Avatar } from './Cards'
 import { SessionContext } from './context'
 import { Settings } from './preferences'
+import { LoginDialog } from './LoginDialog'
 import type { Profile } from './types'
 import { parseVideo, readPrefs, spaceUrl, type Prefs } from './utils'
 import { Collection, Home, names, type Library } from './Views'
@@ -82,6 +83,7 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
   const {page, query} = routes[index]
   const [search, setSearch] = useState('')
   const [profileMenu, setProfileMenu] = useState(false)
+  const [loginOpen, setLoginOpen] = useState(false)
   const [toast, setToast] = useState('')
   const [isScrolled, setScrolled] = useState(false)
   const [later, updateLater] = useState(new Set<string>())
@@ -112,6 +114,7 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
       if (!account.current?.contains(e.target as Node)) setProfileMenu(false)
     }
     function shortcuts(e: KeyboardEvent) {
+      if (document.querySelector('.login-dialog[open]')) return
       if (e.key === 'Escape') {
         setProfileMenu(false)
         input.current?.blur()
@@ -148,7 +151,7 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
   const save = (values: Partial<Prefs>) => setPrefs(p => ({...p, ...values}))
   const showError = (e: Error) => notify(e.message)
   const open = (url: string, external = false) => { void api.open(url, external).catch(showError) }
-  const login = () => { void api.login().catch(showError) }
+  const login = () => setLoginOpen(true)
   async function setLater(bvid: string, add: boolean) {
     if (!profile.loggedIn) { login(); return false }
     if (busyLater.current.has(bvid)) return false
@@ -219,7 +222,7 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
           </form>
           <div className="actions">
             <button className="icon" title={dark ? '浅色模式' : '深色模式'} onClick={() => setDark(!dark)}>{dark ? <Sun/> : <Moon/>}</button>
-            <button className="icon" title="消息中心" onClick={() => open('https://message.bilibili.com/')}><Bell/></button>
+            <button className="icon" title="消息中心" onClick={() => profile.loggedIn ? open('https://message.bilibili.com/') : login()}><Bell/></button>
             <span className="divider"/>
             {!profile.loggedIn ? <button className="login" onClick={login}><LogIn size={17}/>登录</button> :
               <div ref={account} className="account">
@@ -250,6 +253,7 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
         {isScrolled && <button className="up" title="回到顶部" onClick={() => main.current?.scrollTo({top: 0, behavior: 'smooth'})}><ArrowUp/></button>}
         {toast && <div className="toast" role="status">{toast}</div>}
       </div>
+      {loginOpen && <LoginDialog onDismiss={() => setLoginOpen(false)}/>}
     </div>
   </SessionContext.Provider>
 }

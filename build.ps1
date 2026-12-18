@@ -35,6 +35,9 @@ try {
         throw 'Incomplete application output'
     }
     Copy-Item -LiteralPath 'README.md' -Destination $staging
+    foreach ($dependency in 'react','react-dom','scheduler','lucide-react') {
+        Copy-Item -LiteralPath "ui/node_modules/$dependency/LICENSE" -Destination "$staging/licenses/$dependency.txt"
+    }
     if (Test-Path -LiteralPath $folder) {
         $previous = Join-Path $PSScriptRoot ('artifacts/previous-' + [Guid]::NewGuid().ToString('N'))
         [System.IO.Directory]::Move($folder, $previous)

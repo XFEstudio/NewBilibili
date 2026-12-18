@@ -109,7 +109,7 @@ internal sealed partial class AppWindow : Form
     public void SetTheme(bool dark)
     {
         _dark = dark;
-        BackColor = dark ? Color.FromArgb(20, 22, 28) : Color.White;
+        BackColor = dark ? Color.FromArgb(24, 22, 27) : Color.White;
         _app.DefaultBackgroundColor = BackColor;
         int value = dark ? 1 : 0;
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763))
@@ -119,7 +119,7 @@ internal sealed partial class AppWindow : Form
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int length);
 
-    public async Task OpenSiteAsync(string address, bool login)
+    public async Task OpenSiteAsync(string address)
     {
         if (_site != null || _openingSite || !BrowserPolicy.IsOfficial(address))
             throw new ArgumentException();
@@ -133,7 +133,7 @@ internal sealed partial class AppWindow : Form
             Controls.Add(site);
             site.BringToFront();
             _app.Hide();
-            await site.OpenAsync(_app.CoreWebView2.Environment, address, login);
+            await site.OpenAsync(_app.CoreWebView2.Environment, address);
         }
         catch
         {
@@ -149,12 +149,6 @@ internal sealed partial class AppWindow : Form
         var cookies = await _app.CoreWebView2.CookieManager.GetCookiesAsync(BrowserPolicy.Api);
         return cookies.FirstOrDefault(c => c.Name == "SESSDATA" && c.Value.Length > 0)
             ?.Value.GetHashCode(StringComparison.Ordinal);
-    }
-
-    public async Task<bool> LoginSucceededAsync()
-    {
-        var current = await ReadSessionAsync();
-        return current.HasValue && current != _previousSession;
     }
 
     public async void LeaveSite()

@@ -29,6 +29,9 @@ internal static class SmokeCapture
             headerTop: header?.getBoundingClientRect().top,
             regions: [region(header), region(search), region(controls[0])],
             buttons: controls.map(button => button.title),
+            automaticPaging: !!document.querySelector('.more-row') &&
+              !document.querySelector('.more-row button.secondary'),
+            primary: getComputedStyle(document.documentElement).getPropertyValue('--primary').trim(),
             ratioHidden: !document.querySelector('.ratio, .feed-summary') &&
               !document.body.innerText.includes('关注占比'),
             text: (document.body?.innerText ?? '').slice(0, 500)
@@ -63,6 +66,7 @@ internal static class SmokeCapture
         ready &= inset >= 0 && inset <= window.LogicalToDeviceUnits(5) &&
                  view.TryGetValue("headerTop", out var top) && top.GetDouble() == 0 &&
                  view["buttons"].GetArrayLength() == 3 && view["ratioHidden"].GetBoolean() &&
+                 view["automaticPaging"].GetBoolean() &&
                  !view["overflow"].GetBoolean();
         await File.WriteAllTextAsync(Path.ChangeExtension(path, ".json"), JsonSerializer.Serialize(view), ct);
         await using var stream = File.Create(path);

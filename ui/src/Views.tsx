@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight, CircleAlert, FolderOpen, LoaderCircle, LockKeyhole, RefreshCw, Sparkles, VideoOff } from 'lucide-react'
 import { api } from './bridge'
 import { Feed } from './feed'
+import { observePageEnd, PageTrail, resolveFolderId } from './pagination'
 import { Avatar, Cards, Skeleton } from './Cards'
 import { useSession } from './context'
 import { spaceUrl } from './utils'
-import type { Creator, Folder, Page, Source, Video } from './types'
+import type { Creator, Folder, Video } from './types'
 
 function Refresh({action, busy, mix}: {action: () => void; busy: boolean; mix?: boolean}) {
   return <button className="secondary" disabled={busy} onClick={action}>
@@ -13,10 +14,18 @@ function Refresh({action, busy, mix}: {action: () => void; busy: boolean; mix?: 
   </button>
 }
 
-function More({busy, more, load}: {busy: boolean; more: boolean; load: () => void}) {
-  return <div className="more-row">
-    {busy ? <LoaderCircle className="spin" size={21}/> : more ?
-      <button className="secondary" onClick={load}>加载更多</button> : '没有更多了'}
+function PageEnd({busy, more, progress, load, error, retry}: {
+  busy: boolean; more: boolean; progress: string | number; load: () => void; error: string; retry: () => void
+}) {
+  const marker = useRef<HTMLDivElement>(null)
+  const requestNext = useEffectEvent(load)
+  useLayoutEffect(() => {
+    if (!busy && more && !error && marker.current) return observePageEnd(marker.current, requestNext)
+  }, [busy, more, error, progress])
+  return <div ref={marker} className="more-row" role="status">
+    {busy ? <LoaderCircle className="spin" size={21} aria-label="正在加载"/> :
+      error ? <div className="row">{error}<button className="text-btn" onClick={retry}>重试</button></div> :
+      !more && '没有更多了'}
   </div>
 }
 
@@ -42,20 +51,28 @@ export function Home({visible}: {visible: boolean}) {
     loggedIn: profile.loggedIn, ratio: prefs.ratio, filters: prefs,
   }))
   const [view, setView] = useState(() => feed.snapshot())
-  const initial = useRef(true)
+  const applied = useRef<typeof prefs | null>(null)
+  const generation = useRef(0)
   function run(action: 'fill' | 'refresh' | 'loadMore') {
+    const id = ++generation.current
     const result = feed[action]()
     setView(feed.snapshot())
-    void result.then(() => setView(feed.snapshot()))
+    void result.then(() => {
+      if (id === generation.current) setView(feed.snapshot())
+    })
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!visible || prefs === applied.current) return
+    generation.current++
     feed.setRatio(prefs.ratio)
-    setView(feed.setFilters(prefs))
-    const timer = window.setTimeout(() => run('fill'), initial.current ? 0 : 210)
-    initial.current = false
+    setView({...feed.setFilters(prefs), loading: true})
+    const timer = window.setTimeout(() => {
+      applied.current = prefs
+      run('fill')
+    }, applied.current ? 210 : 0)
     return () => clearTimeout(timer)
-  }, [feed, prefs])
+  }, [feed, prefs, visible])
 
   const total = view.items.length
   const refresh = () => {
@@ -67,12 +84,12 @@ export function Home({visible}: {visible: boolean}) {
       <h1>为你推荐<Sparkles className="spark" size={21}/></h1>
       <Refresh busy={view.loading} action={refresh} mix />
     </div>
-    {total > 0 && view.notice && <p className="notice" role="status">{view.notice}</p>}
     {total ? <>
       <Cards videos={view.items} home />
-      <More busy={view.loading} more={view.hasMore} load={() => run('loadMore')} />
-    </> : view.loading || initial.current ? <Skeleton /> :
-      <Blank message={view.notice || '本批视频均已过滤，请继续加载或调整偏好。'} retry={view.hasMore ? () => run('fill') : refresh}>
+      {visible && <PageEnd busy={view.loading} more={view.hasMore} progress={total}
+        load={() => run('loadMore')} error={view.notice} retry={() => run('fill')} />}
+    </> : view.loading || !applied.current ? <Skeleton /> :
+      <Blank message={view.notice || '本批视频均已过滤，请调整偏好。'} retry={view.hasMore ? () => run('fill') : refresh}>
         <button className="text-btn" onClick={() => open('https://t.bilibili.com/')}>查看站内动态<ArrowUpRight size={15}/></button>
       </Blank>}
   </div>
@@ -101,12 +118,15 @@ export function Collection({source, query}: LibraryProps) {
   const [version, setVersion] = useState(0)
   const [folderId, setFolderId] = useState(0)
   const [folders, setFolders] = useState<Folder[]>([])
+  const activeFolder = resolveFolderId(folders, folderId)
   const [busy, setBusy] = useState(false)
   const [videos, setVideos] = useState<Video[]>([])
   const [creators, setCreators] = useState<Creator[]>([])
   const [cursor, setCursor] = useState('')
   const [error, setError] = useState('')
   const generation = useRef(0)
+  const trail = useRef(new PageTrail())
+  const inFlight = useRef(false)
 
   function refresh() { setVersion(n => n + 1) }
   useEffect(() => api.on('siteClosed', () => {
@@ -114,47 +134,55 @@ export function Collection({source, query}: LibraryProps) {
   }), [source])
 
   async function load(next = '') {
-    if (needLogin) return
+    if (needLogin || (next && inFlight.current)) return
     const id = ++generation.current
     const current = () => generation.current === id
+    inFlight.current = true
     setBusy(true)
     setError('')
     if (!next) {
+      trail.current = new PageTrail()
       setVideos([])
       setCreators([])
       setCursor('')
     }
     try {
-      let folder = folderId
+      let folder = activeFolder
       if (source === 'favorites' && !next) {
         const options = await api.folders(profile.mid)
         if (!current()) return
         setFolders(options)
         if (!options.length) return
-        if (!options.some(f => f.id === folder)) folder = options[0].id
+        folder = resolveFolderId(options, folderId)
       }
+      let page
       if (source === 'creators') {
         const result = await api.following(profile.mid, next)
         if (!current()) return
-        setCreators(rows => merge(rows, result, v => v.mid))
-        setCursor(result.next || '')
+        page = trail.current.append(next, next ? creators : [], result, v => v.mid)
+        setCreators(page.items)
       } else {
-        const result = await api.videos(source satisfies Source, next, query, folder)
+        const result = await api.videos(source, next, query, folder)
         if (!current()) return
-        setVideos(rows => merge(rows, result, v => v.bvid))
-        setCursor(result.next || '')
+        page = trail.current.append(next, next ? videos : [], result, v => v.bvid)
+        setVideos(page.items)
       }
+      setCursor(page.next)
+      if (page.stalled) setError('连续多页没有新内容，请稍后重试。')
     } catch (e) {
       if (current()) setError((e as Error).message)
     } finally {
-      if (current()) setBusy(false)
+      if (current()) {
+        inFlight.current = false
+        setBusy(false)
+      }
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     void load()
     return () => { generation.current++ }
-  }, [version, folderId])
+  }, [version, folderId, source, query, profile.mid, needLogin])
 
   const hasRows = videos.length > 0 || creators.length > 0
   const empty = source === 'search' ? '没有找到相关视频，请尝试其他关键词。' : '这里还没有内容'
@@ -171,7 +199,7 @@ export function Collection({source, query}: LibraryProps) {
       </div>
     </div>
     {folders.length > 0 && <div className="folders">
-      {folders.map(f => <button key={f.id} className={f.id === (folderId || folders[0].id) ? 'active' : ''}
+      {folders.map(f => <button key={f.id} className={f.id === activeFolder ? 'active' : ''}
         onClick={() => setFolderId(f.id)}><FolderOpen size={16} />{f.title} · {f.count}</button>)}
     </div>}
     {needLogin ? <Blank message={'登录后查看' + names[source]} signedOut/> :
@@ -182,12 +210,9 @@ export function Collection({source, query}: LibraryProps) {
           </button>)}
         </div> : <Cards videos={videos} ranking={source === 'rank'}
           onRemove={source === 'later' ? id => setVideos(rows => rows.filter(v => v.bvid !== id)) : undefined}/>}
-        {error ? <Blank message={error} retry={() => load(cursor)} /> :
-          hasRows || cursor ? <More busy={busy} more={!!cursor} load={() => load(cursor)} /> : <Blank message={empty} />}
+        {!hasRows && error ? <Blank message={error} retry={() => load(cursor)} /> :
+          hasRows || cursor ? <PageEnd busy={busy} more={!!cursor} progress={cursor}
+            load={() => load(cursor)} error={error} retry={() => load(cursor)} /> : <Blank message={empty} />}
       </>}
   </>
-}
-
-function merge<T>(prev: T[], result: Page<T>, key: (item: T) => string | number) {
-  return [...new Map([...prev, ...result.items].map(item => [key(item), item])).values()]
 }

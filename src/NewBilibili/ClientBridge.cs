@@ -11,11 +11,12 @@ internal sealed class ClientBridge : IDisposable
     private sealed record Request(long Id, string Method, Parameters? Params);
     private sealed record Parameters(
         string? Source, string? Cursor, string? Query, long Id, long Mid, string? Url, bool Dark,
-        string? Bvid, bool? Add);
+        string? Bvid, bool? Add, Guid? Attempt);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly AppWindow _window;
     private readonly CoreWebView2 _app;
+    private LoginAttempt? _login;
     private CancellationTokenSource _session = new();
     private bool _disposed;
 
@@ -40,6 +41,7 @@ internal sealed class ClientBridge : IDisposable
     {
         if (name == "authChanged")
         {
+            CancelLogin();
             var old = _session;
             _session = new CancellationTokenSource();
             old.Cancel();
@@ -99,15 +101,15 @@ internal sealed class ClientBridge : IDisposable
                 _window.SetTheme(p?.Dark == true);
                 return true;
             case "open" when BrowserPolicy.IsOfficial(p?.Url):
-                await _window.OpenSiteAsync(p!.Url!, login: false);
+                await _window.OpenSiteAsync(p!.Url!);
                 return true;
             case "external" when BrowserPolicy.IsOfficial(p?.Url):
                 BrowserPolicy.OpenExternal(p!.Url!);
                 return true;
-            case "login":
-                await _window.OpenSiteAsync(BrowserPolicy.Login, login: true);
-                return true;
+            case "startLogin" or "pollLogin" or "cancelLogin" when p?.Attempt is Guid attempt:
+                return await SignInAsync(request.Method, attempt, ct);
             case "logout":
+                CancelLogin();
                 await _app.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.Cookies);
                 if (!_disposed) Notify("authChanged");
                 return true;
@@ -115,6 +117,43 @@ internal sealed class ClientBridge : IDisposable
                 return await QueryAsync(request.Method, p, ct);
             default:
                 throw new ArgumentException();
+        }
+    }
+
+    private void CancelLogin()
+    {
+        var old = _login;
+        _login = null;
+        old?.Dispose();
+    }
+
+    private async Task<object> SignInAsync(string method, Guid id, CancellationToken ct)
+    {
+        if (method == "cancelLogin")
+        {
+            if (_login?.Id == id) CancelLogin();
+            return true;
+        }
+        if (method == "startLogin")
+        {
+            CancelLogin();
+            _login = new LoginAttempt(id, _app.Settings.UserAgent, ct);
+        }
+        var attempt = _login;
+        if (attempt == null || attempt.Id != id) throw new OperationCanceledException();
+        try
+        {
+            if (method == "startLogin") return await attempt.GenerateImageAsync();
+            var state = await attempt.PollAsync(_app.CookieManager);
+            if (attempt != _login) throw new OperationCanceledException();
+            if (state == "confirmed") Notify("authChanged");
+            else if (state == "expired") CancelLogin();
+            return state;
+        }
+        catch (InvalidOperationException)
+        {
+            if (attempt == _login) CancelLogin();
+            throw new ApiError("暂时无法完成扫码登录，请刷新二维码后重试。");
         }
     }
 
@@ -168,6 +207,7 @@ internal sealed class ClientBridge : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        CancelLogin();
         _app.WebMessageReceived -= OnRequest;
         _session.Cancel();
         _session.Dispose();

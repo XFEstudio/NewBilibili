@@ -2,18 +2,19 @@
   font-family: "Segoe UI Variable", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   color-scheme: light;
   --bg: #fff;
-  --rail: #f6f8fb;
-  --input: #f3f5f8;
-  --ink: #151c29;
-  --sub: #536074;
-  --muted: #788598;
-  --line: #e7ebf1;
-  --hover: #edf1f6;
-  --accent: #156ff0;
-  --primary: #187bff;
-  --soft: #e5efff;
-  --track: #dbe4f0;
-  --shadow: 0 6px 32px #2737521f, 0 1px 5px #1c284309;
+  --rail: #fcf8fa;
+  --input: #f7f4f6;
+  --ink: #211c23;
+  --sub: #605660;
+  --muted: #80737d;
+  --line: #eee6eb;
+  --hover: #f5ecf1;
+  --accent: #cd2968;
+  --primary: #dd306f;
+  --strong: #c2215e;
+  --soft: #ffe6f0;
+  --track: #eadce3;
+  --shadow: 0 6px 32px #4720371c, 0 1px 5px #39183109;
   --header: 66px;
   --inset: clamp(22px, 2.35vw, 48px);
   --round: 12px;
@@ -25,17 +26,17 @@
 }
 :root[data-theme=dark] {
   color-scheme: dark;
-  --bg: #14161c;
-  --rail: #191c23;
-  --input: #222631;
-  --ink: #f0f3fb;
-  --sub: #b4bece;
-  --muted: #929db0;
-  --line: #2b303b;
-  --hover: #282e3a;
-  --accent: #69abff;
-  --soft: #1a3458;
-  --track: #384559;
+  --bg: #18161b;
+  --rail: #201c22;
+  --input: #2c262e;
+  --ink: #faf2f6;
+  --sub: #cfc0cc;
+  --muted: #ad9faa;
+  --line: #383039;
+  --hover: #382c35;
+  --accent: #ff8ab4;
+  --soft: #492536;
+  --track: #54424f;
   --shadow: 0 6px 32px #0005;
 }
 * { box-sizing: border-box; }
@@ -168,7 +169,7 @@ kbd { font: 12px 'Segoe UI'; border: 1px solid var(--line); width: 20px; line-he
   font-weight: 500;
 }
 .login, .primary { background: var(--primary); color: white; }
-.login:hover, .primary:hover { background: #0568ed; }
+.login:hover, .primary:hover { background: var(--strong); }
 .secondary { border: 1px solid var(--line); color: var(--sub); }
 .secondary:hover:not(:disabled) { background: var(--input); color: var(--accent); border-color: var(--track); }
 .text-btn, .session-error button { color: var(--accent); }
@@ -236,7 +237,7 @@ input[type=range]::-webkit-slider-runnable-track {
 input[type=range]::-webkit-slider-thumb {
   appearance: none;
   background: var(--primary);
-  box-shadow: 0 1px 5px #125abe50;
+  box-shadow: 0 1px 5px #bd1a5950;
   border: 2px solid white;
   border-radius: 50%;
   height: 16px;
@@ -286,7 +287,7 @@ input[type=range]:hover::-webkit-slider-thumb { transform: scale(1.12); }
 .later:hover { background: var(--primary); }
 .follow-label, .rank { display: flex; align-items: center; left: 9px; gap: 3px; font-size: 11px; font-weight: 500; padding: 4px 7px; }
 .rank { font-size: 14px; font-weight: 700; min-width: 26px; justify-content: center; }
-.top-rank { background: #eb5c39; }
+.top-rank { background: var(--primary); }
 .progress { position: absolute; background: var(--primary); height: 4px; bottom: 0; left: 0; }
 .card-body { padding: 10px 1px 0; }
 .video-title {
