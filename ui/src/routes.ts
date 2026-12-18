@@ -6,6 +6,25 @@ export type PageName = Library | ExplorePage | 'home' | 'settings' | 'watch'
 export type Route = { page: PageName; query: string }
 const route = (page: PageName, query = ''): Route => ({page, query})
 
+export const playbackPage = (page: PageName) => page === 'watch' || page === 'room'
+
+export function playerRoute(hash: string): Route | undefined {
+  if (!hash.startsWith('#player=')) return
+  try {
+    const {page, query} = JSON.parse(decodeURIComponent(hash.slice(8)))
+    if (typeof query !== 'string') return
+    if (page === 'room' && /^[1-9]\d{0,15}$/.test(query)) return route(page, query)
+    if (page === 'watch' && (/^ep[1-9]\d{0,13}(?:\?t=\d{1,8})?$/.test(query) ||
+      parseVideo(query) === query)) return route(page, query)
+  } catch { /* Ignore malformed or incomplete window arguments. */ }
+}
+
+// The mode is changed from Settings, which must remain the current history entry.
+export function browseHistory(routes: Route[], index: number) {
+  const browsing = (r: Route) => !playbackPage(r.page)
+  return {routes: routes.filter(browsing), index: routes.slice(0, index).filter(browsing).length}
+}
+
 // Turn known Bilibili identifiers into local screens. Never navigate the document.
 export function localRoute(raw: string): Route | undefined {
   const video = parseVideo(raw)

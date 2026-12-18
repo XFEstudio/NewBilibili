@@ -1,71 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Clock3, Coins, Copy, Folder, ListVideo, LoaderCircle, MessageCircle, Play, Star, ThumbsUp, X } from 'lucide-react'
+import { Check, Clock3, Coins, Copy, Folder, ListVideo, LoaderCircle, Play, Star, ThumbsUp, X } from 'lucide-react'
 import { request } from './bridge'
 import { Avatar } from './Cards'
 import { useSession } from './context'
 import { rememberVideos } from './exploreHistory'
 import { Player, type Part } from './Player'
 import { watchTarget } from './routes'
-import { Blank, PageEnd } from './Views'
+import { Blank } from './Views'
+import { Comments } from './Comments'
 import { age, duration, formatCount, playbackUrl, spaceUrl, thumbnail, videoUrl } from './utils'
-import type { Page, Video } from './types'
+import type { Video } from './types'
 import type { Folder as FolderInfo } from './types'
-import { PageTrail } from './pagination'
 
 type Details = {video: Video; aid: number; parts: Part[]; description: string; epId: number
   likes: number; favorites: number; replies: number}
-type Comment = {mid: number; name: string; avatar: string; text: string; likes: number; time: number; id: string}
-
-function Comments({aid, total}: {aid: number; total: number}) {
-  const {profile, login, open, notify} = useSession()
-  const [rows, setRows] = useState<Comment[]>([])
-  const [cursor, setCursor] = useState('1')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [sending, setSending] = useState(false)
-  const [text, setText] = useState('')
-  const trail = useRef(new PageTrail())
-  async function load() {
-    if (busy || !cursor) return
-    setError('')
-    setBusy(true)
-    try {
-      const data = await request<Page<Comment>>('comments', {aid, page: Number(cursor)})
-      const result = trail.current.append(cursor, rows, data, item => item.id)
-      setRows(result.items)
-      setCursor(result.next)
-      if (result.stalled) setError('暂时没有新评论。')
-    } catch (e) { setError((e as Error).message) }
-    finally { setBusy(false) }
-  }
-  async function submit() {
-    if (!profile.loggedIn) return login()
-    if (!text.trim() || sending) return
-    setSending(true)
-    try {
-      await request('comment', {aid, text: text.trim()})
-      notify('评论已发送')
-      setText('')
-    } catch (e) { notify((e as Error).message) }
-    finally { setSending(false) }
-  }
-  return <section className="watch-comments">
-    <h2>评论 <small>{formatCount(total)}</small></h2>
-    <form onSubmit={e => {e.preventDefault(); void submit()}}>
-      {profile.loggedIn ? <>
-        <input placeholder="写下你的评论" maxLength={1000} aria-label="评论内容" value={text}
-          readOnly={sending} onChange={e => setText(e.target.value)}/>
-        <button className="primary" disabled={sending || !text.trim()}>发布评论</button>
-      </> : <button className="text-btn" type="button" onClick={login}><MessageCircle size={16}/>登录后发表评论</button>}
-    </form>
-    {rows.map(c => <article key={c.id}>
-      <button className="comment-name" disabled={!c.mid} onClick={() => open(spaceUrl(c.mid))}>
-        <Avatar url={c.avatar} name={c.name}/>{c.name}</button>
-      <p>{c.text}</p><small>{age(c.time)} · {formatCount(c.likes)} 赞</small>
-    </article>)}
-    <PageEnd busy={busy} more={!!cursor} progress={cursor} load={load} retry={load} error={error}/>
-  </section>
-}
 
 function Reactions({details, part}: {details: Details; part: Part}) {
   const {aid, bvid, epId} = part
@@ -140,13 +88,8 @@ function Reactions({details, part}: {details: Details; part: Part}) {
   </div>
 }
 
-function Related({bvid}: {bvid: string}) {
+function Related({items}: {items: Video[]}) {
   const {open} = useSession()
-  const [items, setItems] = useState<Video[]>([])
-  useEffect(() => {
-    if (!bvid) return
-    void request<Video[]>('related', {bvid}).then(setItems).catch(() => {})
-  }, [bvid])
   if (!items.length) return null
   return <section className="related">
     <h2>相关推荐</h2>
@@ -161,6 +104,16 @@ function Related({bvid}: {bvid: string}) {
 export function Watch({query}: {query: string}) {
   const {open, profile} = useSession()
   const [details, setDetails] = useState<Details>()
+  const [autoNext, setAutoNext] = useState(() => localStorage.getItem('autoNext') === 'true')
+  const [related, setRelated] = useState<Video[]>([])
+  const relatedId = details && !details.epId ? details.video.bvid : ''
+  useEffect(() => {
+    if (!relatedId) return
+    let active = true
+    void request<Video[]>('related', {bvid: relatedId})
+      .then(items => { if (active) setRelated(items) }).catch(() => {})
+    return () => { active = false }
+  }, [relatedId])
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   useEffect(() => {
@@ -185,7 +138,7 @@ export function Watch({query}: {query: string}) {
   }
   return <div className="watch-page">
     <section className="watch-main">
-      <Player part={part} title={v.title} poster={v.cover} start={target.start} next={next && (() => play(next))}/>
+      <Player autoNext={autoNext} part={part} related={related} title={v.title} poster={v.cover} start={target.start} next={next && (() => play(next))}/>
       <h1>{v.title}</h1>
       <div className="watch-stats">
         {v.views != null && <span><Play size={14}/>{formatCount(v.views)} 播放</span>}
@@ -202,12 +155,17 @@ export function Watch({query}: {query: string}) {
         <Avatar name={v.author} url={v.avatar}/><span><b className="truncate">{v.author}</b><small>查看个人空间</small></span>
       </button>}
       {parts.length > 1 && <section className="chapters">
-        <h2>选集 <small>{parts.indexOf(part) + 1} / {parts.length}</small></h2>
+        <h2>选集 <small>{parts.indexOf(part) + 1} / {parts.length}</small>
+          <label><input type="checkbox" checked={autoNext} onChange={e => {
+            localStorage.setItem('autoNext', String(e.target.checked))
+            setAutoNext(e.target.checked)
+          }}/>自动连播</label>
+        </h2>
         <div>{parts.map(item => <button className={item === part ? 'selected' : ''} key={item.cid} onClick={() => play(item)}>
           <span className="truncate">{epId ? '' : 'P' + item.part + '  '}{item.title}</span>
           <time>{duration(item.duration)}</time></button>)}</div>
       </section>}
-      {!epId && <Related bvid={v.bvid}/>}
+      {!epId && <Related items={related}/>}
     </div>
   </div>
 }

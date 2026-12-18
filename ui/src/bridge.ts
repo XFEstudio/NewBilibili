@@ -1,5 +1,7 @@
 import type { Creator, Folder, Page, Profile, Source, Video } from './types'
 
+import type { Route } from './routes'
+
 interface Bridge {
   postMessage(message: unknown): void
   addEventListener(type: 'message', handler: (event: MessageEvent) => void): void
@@ -8,8 +10,15 @@ const host = (window as Window & { chrome?: { webview?: Bridge } }).chrome?.webv
 let sequence = 0
 const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }>()
 const events = new EventTarget()
+let receiveRoute: ((route: Route) => void) | undefined
+let queued: Route | undefined
 
 host?.addEventListener('message', ({data}) => {
+  if (data.event === 'route' && data.route) {
+    if (receiveRoute) receiveRoute(data.route)
+    else queued = data.route
+    return
+  }
   if (data.event) {
     events.dispatchEvent(new Event(data.event))
     return
@@ -37,6 +46,15 @@ export function request<T>(method: string, params: object = {}): Promise<T> {
 }
 
 export const api = {
+  openPlayer: (route: Route) => request<boolean>('openPlayer', route),
+  openMain: (route?: Route) => request<boolean>('openMain', route),
+  closePlayer: () => request<boolean>('closePlayer'),
+  onRoute(callback: (route: Route) => void) {
+    receiveRoute = callback
+    if (queued) { callback(queued); queued = undefined }
+    void request('routeReady').catch(() => {})
+    return () => { receiveRoute = undefined }
+  },
   isMaximized: () => request<boolean>('windowState'),
   windowCommand: (action: 'minimize' | 'toggleMaximize' | 'close') => request<boolean>(action),
   profile: () => request<Profile>('profile'),

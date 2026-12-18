@@ -7,7 +7,6 @@ namespace NewBilibili.Core.Api;
 public sealed record PlaybackPart(long Cid, int Part, string Title, int Duration, long EpId, string Bvid, long Aid);
 public sealed record PlaybackDetails(Video Video, long Aid, string Description, long Likes, long Favorites,
     long Replies, PlaybackPart[] Parts, long EpId);
-public sealed record VideoComment(long Mid, string Name, string Avatar, string Text, long Likes, long Time, string Id);
 public sealed record VideoActions(bool Liked, bool Favorited);
 public sealed record FavoriteFolder(long Id, string Title, int Count, bool Selected);
 
@@ -92,24 +91,6 @@ public sealed partial class PlaybackApi(HttpClient http)
             .Where(video => video.Bvid != bvid && video.Title is not ("视频已失效" or "已失效视频" or "视频已删除")).ToArray();
     }
 
-    public async Task<Page<VideoComment>> GetCommentsAsync(long aid, int page, CancellationToken ct)
-    {
-        if (page is < 1 or > 10000) throw new InvalidOperationException("页码无效");
-        var data = await ReadAsync($"x/v2/reply?type=1&oid={Id(aid)}&sort=2&pn={page}&ps=20", ct).ConfigureAwait(false);
-        var info = data.Field("page");
-        var rows = data.Rows("replies");
-        var items = rows.Select(row =>
-        {
-            var member = row.Field("member");
-            return new VideoComment(row.Number("mid") ?? member.Number("mid") ?? 0, member.Text("uname"),
-                member.Image("avatar"), row.Field("content").Text("message"), row.Count("like") ?? 0,
-                row.Number("ctime") ?? 0, row.Text("rpid_str") is { Length: > 0 } id ? id : row.Text("rpid"));
-        }).Where(c => c.Text.Length > 0 && c.Id.Length > 0).ToArray();
-        var size = Math.Max(1, info.Integer("size") ?? 20);
-        var more = page < 10000 && rows.Length == size && (long)page * size < info.Number("count");
-        return new Page<VideoComment>(items, more ? Id(page + 1) : null);
-    }
-
     public async Task<VideoActions> GetActionsAsync(long aid, CancellationToken ct)
     {
         var data = await ReadAsync($"x/web-interface/archive/relation?aid={Id(aid)}", ct);
@@ -141,16 +122,6 @@ public sealed partial class PlaybackApi(HttpClient http)
         return WriteAsync("x/web-interface/coin/add", new()
         {
             ["aid"] = Id(aid), ["multiply"] = Id(count), ["select_like"] = "0"
-        }, csrf, ct);
-    }
-
-    public Task<bool> AddCommentAsync(long aid, string text, string csrf, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(text) || text.Length > 1000)
-            throw new InvalidOperationException("评论长度应为 1 至 1000 个字符");
-        return WriteAsync("x/v2/reply/add", new()
-        {
-            ["type"] = "1", ["oid"] = Id(aid), ["message"] = text.Trim(), ["plat"] = "1"
         }, csrf, ct);
     }
 
@@ -206,6 +177,7 @@ public sealed partial class PlaybackApi(HttpClient http)
                 case -403 or -10403 or -10404 or 12045: throw new InvalidOperationException("当前账号或地区无权访问该内容");
                 case -404: throw new InvalidOperationException("视频不存在或已下架");
                 case 12002 or 12052: throw new InvalidOperationException("评论区已关闭");
+                case 12006: throw new InvalidOperationException("原评论已删除或不可见");
                 case 12015: throw new InvalidOperationException("发送评论需要验证码，暂时无法发送");
                 case 12051: throw new InvalidOperationException("请勿重复发送评论");
                 case null: throw new InvalidOperationException(failure);

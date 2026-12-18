@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react'
-import { Check, RotateCcw, UsersRound, X } from 'lucide-react'
+import { AppWindow, Check, PanelsTopLeft, RotateCcw, UsersRound, X } from 'lucide-react'
 import { DEFAULT_RATIO } from './feed'
 import type { Prefs } from './utils'
 
@@ -14,7 +14,9 @@ export function Ratio({prefs: { ratio }, save}: Props) {
   </label>
 }
 
-export function Settings({prefs, save}: Props) {
+type WindowMode = { separate?: boolean; setSeparate?: (value: boolean) => void }
+
+export function Settings({prefs, save, separate = false, setSeparate}: Props & WindowMode) {
   const [entry, setEntry] = useState('')
   return <div className="settings">
     <h1>偏好设置</h1>
@@ -30,6 +32,16 @@ export function Settings({prefs, save}: Props) {
           <button key={ratio} className={ratio === prefs.ratio ? 'active' : ''} aria-pressed={ratio === prefs.ratio} onClick={() => save({ratio: Number(ratio)})}>
             {ratio === prefs.ratio && <Check size={15} />}{label}
           </button>)}
+      </div>
+    </section>
+    <section>
+      <h2>播放窗口</h2>
+      <p>独立窗口模式下，主窗口保留列表和 UP 主空间，视频、番剧和直播共用一个播放窗口。</p>
+      <div className="presets window-mode" role="group" aria-label="播放窗口">
+        <button aria-pressed={!separate} className={!separate ? 'active' : ''} onClick={() => setSeparate?.(false)}>
+          <AppWindow size={17}/>当前窗口</button>
+        <button aria-pressed={separate} className={separate ? 'active' : ''} onClick={() => setSeparate?.(true)}>
+          <PanelsTopLeft size={17}/>独立窗口</button>
       </div>
     </section>
     <section>
@@ -61,6 +73,6 @@ export function Settings({prefs, save}: Props) {
       <h2>已隐藏 {prefs.hiddenIds.length} 个视频</h2>
       <button className="text-btn" disabled={!prefs.hiddenIds.length} onClick={() => save({hiddenIds: []})}>全部恢复</button>
     </section>
-    <p>NewBilibili 0.1.2 · 非官方桌面客户端</p>
+    <p>NewBilibili 0.3.0 · 非官方桌面客户端</p>
   </div>
 }

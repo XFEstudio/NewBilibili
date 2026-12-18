@@ -5,11 +5,14 @@ import { api, request } from './bridge'
 import { useSession } from './context'
 import { DanmakuBar, DanmakuOverlay, useDanmaku } from './Danmaku'
 import { attachDash, playable, type Quality, type Streams } from './dash'
+import { EndScreen } from './EndScreen'
+import type { Video } from './types'
+import { leftArrow } from './leftArrow'
 import { duration } from './utils'
 import './player.css'
 
 export type Part = {aid: number; cid: number; bvid: string; part: number; epId: number; title: string; duration: number}
-type PlayerProps = {part: Part; start: number; title: string; poster: string; next?: () => void}
+type PlayerProps = {autoNext: boolean; related: Video[]; part: Part; start: number; title: string; poster: string; next?: () => void}
 const rates = [.5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
 const clamp = (x: number, max: number) => Math.min(max, Math.max(x, 0))
 const fmt = (x: number) => duration(Math.floor(x))
@@ -91,9 +94,11 @@ function useProgress(player: RefObject<HTMLVideoElement | null>, part: Part) {
   return key
 }
 
-export function Player({part, start, title, poster, next}: PlayerProps) {
+export function Player({part, start, title, poster, next, related, autoNext}: PlayerProps) {
   const player = useRef<HTMLVideoElement>(null)
   const root = useRef<HTMLDivElement>(null)
+  const left = useRef<ReturnType<typeof leftArrow> | null>(null)
+  const [boosting, setBoosting] = useState(false)
   const dm = useDanmaku(player, part.aid, part.cid)
   const {notify, profile, login} = useSession()
   const key = useProgress(player, part)
@@ -110,6 +115,7 @@ export function Player({part, start, title, poster, next}: PlayerProps) {
   const [full, setFull] = useState(false)
   const [mini, setMini] = useState(false)
   const [wide, setWide] = useState(false)
+  const [ended, setEnded] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [waiting, setWaiting] = useState(true)
   const [idle, setIdle] = useState(false)
@@ -129,7 +135,8 @@ export function Player({part, start, title, poster, next}: PlayerProps) {
   function toggle() {
     const v = player.current!
     if (!v.src || error) return
-    if (v.paused) void v.play().catch(() => {})
+    if (ended) v.currentTime = 0
+    if (v.paused || ended) void v.play().catch(() => {})
     else v.pause()
     setMenu('')
     wake()
@@ -148,12 +155,13 @@ export function Player({part, start, title, poster, next}: PlayerProps) {
   }
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]') ||
-      e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return
+      e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && !e.target.closest('.deck'))) return
     const v = player.current!
     switch (e.key.toLowerCase()) {
       case ' ': case 'k': toggle(); break
-      case 'arrowleft': case 'arrowright':
-        if (Number.isFinite(v.duration)) v.currentTime = clamp(v.currentTime + (e.key === 'ArrowLeft' ? -5 : 5), v.duration)
+      case 'arrowleft': left.current?.down(e.repeat); break
+      case 'arrowright':
+        if (Number.isFinite(v.duration)) v.currentTime = clamp(v.currentTime + 5, v.duration)
         break
       case 'arrowdown': case 'arrowup':
         setMuted(false); setVolume(n => clamp(n + (e.key === 'ArrowUp' ? .05 : -.05), 1)); break
@@ -171,7 +179,16 @@ export function Player({part, start, title, poster, next}: PlayerProps) {
     e.preventDefault()
   })
   useEffect(() => {
+    const v = player.current!
+    const hold = left.current = leftArrow(v, setBoosting)
     const keydown = (e: KeyboardEvent) => shortcut(e)
+    const keyup = (e: KeyboardEvent) => { if (e.key === 'ArrowLeft') hold.up() }
+    const visibility = () => { if (document.hidden) hold.cancel() }
+    window.addEventListener('keyup', keyup)
+    window.addEventListener('blur', hold.cancel)
+    v.addEventListener('emptied', hold.cancel)
+    v.addEventListener('ended', hold.cancel)
+    document.addEventListener('visibilitychange', visibility)
     const changed = () => setFull(!!document.fullscreenElement)
     const dismiss = (e: PointerEvent) => { if (!(e.target as Element)?.closest('.player-options')) setMenu('') }
     document.addEventListener('fullscreenchange', changed)
@@ -180,6 +197,12 @@ export function Player({part, start, title, poster, next}: PlayerProps) {
     wake()
     return () => {
       clearTimeout(timer.current)
+      hold.cancel()
+      window.removeEventListener('keyup', keyup)
+      window.removeEventListener('blur', hold.cancel)
+      v.removeEventListener('emptied', hold.cancel)
+      v.removeEventListener('ended', hold.cancel)
+      document.removeEventListener('visibilitychange', visibility)
       document.removeEventListener('fullscreenchange', changed)
       window.removeEventListener('keydown', keydown)
       window.removeEventListener('pointerdown', dismiss)
@@ -189,11 +212,14 @@ export function Player({part, start, title, poster, next}: PlayerProps) {
   }, [])
   useEffect(() => {
     const v = player.current!
+    left.current?.cancel()
     v.defaultPlaybackRate = v.playbackRate = speed
-    v.volume = volume
     localStorage.setItem('speed', String(speed))
+  }, [speed])
+  useEffect(() => {
+    player.current!.volume = volume
     localStorage.setItem('volume', String(volume))
-  }, [speed, volume])
+  }, [volume])
 
   useEffect(() => {
     const v = player.current!
@@ -278,7 +304,7 @@ export function Player({part, start, title, poster, next}: PlayerProps) {
     }
   }, [part, quality, retry, key, source, notify])
 
-  const hidden = playing && idle && !menu && !waiting && !error
+  const hidden = !ended && playing && idle && !menu && !waiting && !error
   return <div className={'cinema' + (wide ? ' theater' : '') + (mini ? ' mini' : '') +
     (hidden ? ' idle' : '')} ref={root} onPointerMove={wake} onFocus={wake}>
     {mini && !full && <div className="mini-head"><span className="truncate">{title}</span>
@@ -287,15 +313,25 @@ export function Player({part, start, title, poster, next}: PlayerProps) {
     <div className="screen">
       <video ref={player} poster={poster} muted={muted} loop={loop} playsInline preload="auto"
         onClick={toggle} onDoubleClick={fullscreen}
-        onPlay={() => setPlaying(true)} onPause={() => { setPlaying(false); setWaiting(false) }}
+        onSeeking={() => setEnded(false)} onEmptied={() => setEnded(false)}
+        onPlay={() => { setEnded(false); setPlaying(true) }} onPause={() => { setPlaying(false); setWaiting(false) }}
         onPlaying={() => { setWaiting(false); wake() }} onWaiting={() => setWaiting(true)} onCanPlay={() => setWaiting(false)}
-        onEnded={() => { if (!loop && next) next() }}/>
+        onEnded={() => {
+          if (loop) return
+          if (autoNext && next) return next()
+          setPlaying(false)
+          setWaiting(false)
+          setMenu('')
+          setEnded(true)
+          wake()
+        }}/>
       <DanmakuOverlay state={dm}/>
+      {boosting && <div className="boost-indicator" role="status"><SkipForward size={16}/>3× 快进中</div>}
       {error ? <div className="video-failure"><p>{error}</p><div className="row">
         <button className="primary" onClick={() => { autoplay.current = true; setSource('dash'); setRetry(n => n+1) }}>
           <RefreshCw size={16}/>重试</button>
         {!profile.loggedIn && <button onClick={login}>扫码登录</button>}
-      </div></div> : waiting ? <div className="center-play loading"><LoaderCircle className="spin"/></div> :
+      </div></div> : ended ? <EndScreen items={related} replay={toggle} next={next}/> : waiting ? <div className="center-play loading"><LoaderCircle className="spin"/></div> :
         !playing && <button className="center-play" title="播放" onClick={toggle}><Play fill="currentColor"/></button>}
       <div className="deck">
         <button title={playing ? '暂停 (空格)' : '播放 (空格)'} onClick={toggle}>

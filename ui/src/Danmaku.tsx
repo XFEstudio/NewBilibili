@@ -2,27 +2,21 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Check, LoaderCircle, MessageSquareOff, MessageSquareText, RefreshCw, SlidersHorizontal, Type } from 'lucide-react'
 import { request } from './bridge'
 import { useSession } from './context'
-import { renderDanmaku, type DMSettings } from './danmakuRenderer'
+import { renderDanmaku } from './danmakuRenderer'
+import { allowed, areas, blocks, defaults, parseSettings, speeds, switches, type DMPreferences } from './dmSettings'
 import type { Danmaku } from './danmakuTiming'
 import './danmaku.css'
 
-const defaultSettings: DMSettings = {enabled: true, opacity: 90, area: 50, size: 100}
 const storageKey = 'player.danmaku'
-const sizes = [80, 100, 125]
-const areas = [25, 50, 75, 100]
 const modes = [{value: 1, label: '滚动'}, {value: 5, label: '顶部'}, {value: 4, label: '底部'}]
 const colors = [
   ['白色', '#ffffff'], ['红色', '#ff4141'], ['粉色', '#ff76b1'], ['橙色', '#ff9a20'],
   ['黄色', '#ffe12d'], ['绿色', '#34c759'], ['蓝色', '#35adff'], ['紫色', '#aa79ff'],
 ]
 
-function readSettings(): DMSettings {
-  try {
-    const p = JSON.parse(localStorage.getItem(storageKey) || '{}')
-    if (typeof p?.enabled === 'boolean' && sizes.includes(p.size) && areas.includes(p.area)
-      && Number.isInteger(p.opacity) && p.opacity >= 20 && p.opacity <= 100) return p
-  } catch { /* Use defaults when local storage is unavailable. */ }
-  return defaultSettings
+function readSettings() {
+  try { return parseSettings(localStorage.getItem(storageKey)) }
+  catch { return defaults }
 }
 
 export function useDanmaku(videoRef: RefObject<HTMLVideoElement | null>, aid: number, cid: number) {
@@ -30,7 +24,7 @@ export function useDanmaku(videoRef: RefObject<HTMLVideoElement | null>, aid: nu
   const [error, setError] = useState('')
   const [version, reload] = useState(0)
   const sent = useRef<((item: Danmaku) => void) | null>(null)
-  const update = (patch: Partial<DMSettings>) => setSettings(previous => ({...previous, ...patch}))
+  const update = (patch: Partial<DMPreferences>) => setSettings(previous => ({...previous, ...patch}))
   const toggle = useCallback(() => setSettings(previous => ({...previous, enabled: !previous.enabled})), [])
   useEffect(() => {
     try { localStorage.setItem(storageKey, JSON.stringify(settings)) }
@@ -58,13 +52,16 @@ export function DanmakuOverlay({state}: Props) {
   useLayoutEffect(() => {
     setError('')
     if (!settings.enabled || !root.current || !videoRef.current || !cid) return
-    const renderer = renderDanmaku(videoRef.current, root.current, settings, load, setError)
+    const renderer = renderDanmaku(videoRef.current, root.current, settings,
+      segment => load(segment).then(items => items.filter(item => allowed(item, settings))), setError)
     sent.current = renderer.sent
     return () => {
       sent.current = null
       renderer.dispose()
     }
-  }, [videoRef, sent, settings.enabled, settings.area, settings.size, cid, load, setError])
+  }, [videoRef, sent, settings.enabled, settings.area, settings.size, settings.speed, settings.sync,
+    settings.screenSync, settings.bold, settings.avoidSubtitle, settings.blockScroll, settings.blockTop,
+    settings.blockBottom, settings.blockColor, cid, load, setError])
 
   return <div ref={root} className="dm-layer" aria-hidden style={{opacity: settings.opacity / 100}}/>
 }
@@ -73,9 +70,40 @@ export function DanmakuBar({state}: Props) {
   return <Composer key={state.cid} state={state}/>
 }
 
+function DisplaySettings({state: {settings, update}}: Props) {
+  const range = (name: string, value: number, min: number, max: number, output: string, change: (n: number) => void) =>
+    <label>{name}
+      <input type="range" min={min} max={max} value={value} aria-label={name} aria-valuetext={output}
+        style={{'--value': (value-min) / (max-min) * 100 + '%'} as CSSProperties}
+        onChange={e => change(e.currentTarget.valueAsNumber)}/>
+      <output>{output}</output>
+    </label>
+  return <div className="dm-options dm-display" role="group" aria-label="弹幕设置">
+    <div className="dm-heading">
+      <strong>弹幕设置</strong>
+      <button type="button" onClick={() => update({...defaults, enabled: settings.enabled})}>恢复默认</button>
+    </div>
+    <div className="dm-choices">屏蔽类型
+      {(Object.keys(blocks) as (keyof typeof blocks)[]).map(key =>
+        <button type="button" key={key} aria-pressed={settings[key]} onClick={() => update({[key]: !settings[key]})}>
+          {blocks[key]}</button>)}
+    </div>
+    {range('不透明度', settings.opacity, 10, 100, settings.opacity + '%', opacity => update({opacity}))}
+    {range('显示区域', areas.indexOf(settings.area), 0, areas.length - 1, settings.area + '%', i => update({area: areas[i]}))}
+    {range('弹幕速度', speeds.indexOf(settings.speed), 0, speeds.length - 1,
+      ['极慢','较慢','适中','较快','极快'][speeds.indexOf(settings.speed)], i => update({speed: speeds[i]}))}
+    {range('字体大小', settings.size, 50, 170, settings.size + '%', size => update({size}))}
+    <div className="dm-switches">
+      {(Object.keys(switches) as (keyof typeof switches)[]).map(key =>
+        <label key={key}><input type="checkbox" checked={settings[key]}
+          onChange={e => update({[key]: e.currentTarget.checked})}/>{switches[key]}</label>)}
+    </div>
+  </div>
+}
+
 function Composer({state}: Props) {
   const {profile, login, notify} = useSession()
-  const {aid, cid, videoRef, enabled, settings, update, sent} = state
+  const {aid, cid, videoRef, enabled, sent} = state
   const [text, setText] = useState('')
   const [mode, setMode] = useState(1)
   const [color, setColor] = useState(colors[0][1])
@@ -161,23 +189,7 @@ function Composer({state}: Props) {
         {sending ? <LoaderCircle className="spin"/> : '发送'}
       </button>
     </div>
-    {panel === 'display' && <div className="dm-options" role="group" aria-label="弹幕设置">
-      <strong>弹幕设置</strong>
-      <label>不透明度
-        <input type="range" min="20" step="5" max="100" value={settings.opacity} aria-label="弹幕不透明度"
-          style={{'--value': (settings.opacity - 20) / .8 + '%'} as CSSProperties}
-          onChange={e => update({opacity: e.currentTarget.valueAsNumber})}/>
-        <output>{settings.opacity}%</output>
-      </label>
-      <div className="dm-choices">显示区域
-        {areas.map(area => <button type="button" key={area} aria-pressed={settings.area === area}
-          onClick={() => update({area})}>{area === 100 ? '全屏' : area + '%'}</button>)}
-      </div>
-      <div className="dm-choices">字体大小
-        {sizes.map((size, i) => <button type="button" key={size} aria-pressed={settings.size === size}
-          onClick={() => update({size})}>{['小','标准','大'][i]}</button>)}
-      </div>
-    </div>}
+    {panel === 'display' && <DisplaySettings state={state}/>}
     {panel === 'style' && <div className="dm-options" role="group" aria-label="弹幕样式">
       <strong>弹幕样式</strong>
       <div className="dm-choices">位置

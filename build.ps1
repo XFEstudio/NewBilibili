@@ -22,6 +22,7 @@ try {
     Invoke-CheckedCommand dotnet @('test', 'NewBilibili.sln', '-c', 'Release')
     $name = if ($FrameworkDependent) { 'NewBilibili-win-x64-lite' } else { 'NewBilibili-win-x64' }
     $folder = Join-Path $PSScriptRoot "artifacts/$name"
+    $archive = "$folder.zip"
     $staging = Join-Path $PSScriptRoot ('artifacts/staging-' + [Guid]::NewGuid().ToString('N'))
     $publish = @(
         'publish', 'src/NewBilibili/NewBilibili.csproj', '-c', 'Release', '-r', 'win-x64',
@@ -40,11 +41,19 @@ try {
     }
     if (Test-Path -LiteralPath $folder) {
         $previous = Join-Path $PSScriptRoot ('artifacts/previous-' + [Guid]::NewGuid().ToString('N'))
-        [System.IO.Directory]::Move($folder, $previous)
+        try { [System.IO.Directory]::Move($folder, $previous) }
+        catch [System.IO.IOException] {
+            # A running copy can lock the output directory. Leave it undisturbed.
+            $version = (Get-Item -LiteralPath "$staging/NewBilibili.exe").VersionInfo.ProductVersion
+            $folder = Join-Path $PSScriptRoot "artifacts/$name-v$version"
+            if (Test-Path -LiteralPath $folder) { $folder += '-' + [Guid]::NewGuid().ToString('N').Substring(0,8) }
+            Write-Warning "Previous build in use. Publishing to $folder"
+        }
     }
     [System.IO.Directory]::Move($staging, $folder)
-    Compress-Archive -Path "$folder/*" -DestinationPath "$folder.zip" -Force
-    Get-FileHash -LiteralPath "$folder.zip" -Algorithm SHA256
+    Compress-Archive -Path "$folder/*" -DestinationPath $archive -Force
+    Write-Output "Executable at $folder/NewBilibili.exe"
+    Get-FileHash -LiteralPath $archive -Algorithm SHA256
 }
 finally {
     Pop-Location

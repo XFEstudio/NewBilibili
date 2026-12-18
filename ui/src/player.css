@@ -21,15 +21,7 @@
 .reaction-dialog .primary { margin-top: 16px; width: 100%; }
 .intro { padding: 13px 15px; color: var(--sub); background: var(--input); border-radius: 10px; margin-bottom: 22px; }
 .intro summary { cursor: pointer; font-weight: 500; }
-.intro p, .watch-comments p { user-select: text; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; margin: 9px 0; }
-.watch-comments { border-top: 1px solid var(--line); padding: 19px 0; }
-.watch-comments article { border-bottom: 1px solid var(--line); padding: 15px 0; }
-.watch-comments article p { margin-left: 35px; }
-.watch-comments article small { margin-left: 35px; }
-.watch-comments form { display: flex; gap: 12px; margin-top: 20px; }
-.watch-comments input { flex: 1; border-radius: 10px; padding: 0 15px; background: var(--input); }
-.comment-name { color: var(--sub); gap: 11px; font-size: 13px; }
-.comment-name .avatar { width: 24px; height: 24px; }
+.intro p { user-select: text; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; margin: 9px 0; }
 .watch-author { width: 100%; justify-content: start; background: var(--rail); border-radius: 14px; padding: 16px; gap: 13px; }
 .watch-author .avatar { height: 45px; width: 45px; font-size: 18px; }
 .watch-author span:last-child { flex: 1; min-width: 0; text-align: left; }
@@ -46,6 +38,8 @@
 .chapters { border: 1px solid var(--line); border-radius: 12px; padding: 15px 12px 12px; }
 .chapters > div { max-height: 320px; overflow-y: auto; }
 .chapters h2 { display: flex; justify-content: space-between; align-items: center; padding: 0 5px; }
+.chapters h2 label { display: flex; gap: 6px; align-items: center; font-size: 13px; font-weight: normal; cursor: pointer; color: var(--sub); }
+.chapters input { accent-color: var(--primary); }
 .chapters button { justify-content: space-between; width: 100%; padding: 11px; border-radius: 9px; font-size: 13px; }
 .chapters button:hover { background: var(--hover); }
 .chapters button.selected { color: var(--accent); background: var(--soft); }
@@ -67,6 +61,56 @@
 .screen { width: 100%; max-height: max(270px, calc(100vh - 188px)); aspect-ratio: 16/9; position: relative;
   background: #09080b; border-radius: 14px; overflow: hidden; container-type: size; color: white; isolation: isolate; }
 .screen > video { width: 100%; height: 100%; display: block; object-fit: contain; cursor: pointer; }
+.end-screen {
+  position: absolute; inset: 0; z-index: 2; background: rgb(36 36 38 / 68%);
+  container-type: size; display: flex; flex-direction: column; align-items: center;
+  padding: max(14px, 6cqh) 0 72px; gap: clamp(10px, 3cqh, 24px); justify-content: center;
+}
+.end-head, .end-videos { width: min(80%, 148cqh, 1260px); }
+.end-head, .end-pages { display: flex; gap: 12px; align-items: center; }
+.end-head button { gap: 6px; height: 32px; padding: 0 13px; border-radius: 18px; font-size: 14px; background: #ffffff24; }
+.end-head button:hover { background: #ffffff40; }
+.end-head .replay { background: var(--primary); color: white; }
+.end-head .replay:hover { background: var(--strong); }
+.end-head strong { font-size: clamp(14px, 2cqw, 19px); margin-left: auto; text-shadow: 0 1px 4px #0009; }
+.end-head:not(:has(strong)) { justify-content: center; }
+.end-pages { gap: 7px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.end-pages button { height: 28px; width: 28px; padding: 0; }
+.end-pages svg { width: 17px; height: 17px; }
+.end-videos { display: grid; gap: clamp(10px, 2cqw, 20px); min-height: 0; }
+.end-videos button {
+  position: relative; aspect-ratio: 16/9; min-width: 0; min-height: 0; width: 100%; max-height: 100%;
+  overflow: hidden; border-radius: clamp(6px, 1cqw, 12px); background: #262428; box-shadow: 0 2px 6px #0003;
+}
+.end-videos button:hover { outline: 2px solid #ff85af; }
+.end-videos img { width: 100%; height: 100%; object-fit: cover; }
+.end-videos time { position: absolute; top: 6px; right: 7px; background: #000a; padding: 1px 4px; border-radius: 4px; font-size: 12px; }
+.end-videos span { position: absolute; inset: auto 0 0; text-align: left; font-weight: 500; font-size: clamp(12px,1.9cqw,17px);
+  padding: 24px 9px 7px; background: linear-gradient(transparent,#000c); }
+.cinema:fullscreen .end-screen { bottom: 50px; }
+.screen:has(.end-screen) .deck { pointer-events: none; }
+.screen:has(.end-screen) .deck > * { pointer-events: auto; }
+@container (height < 480px) {
+  .end-screen { padding-block: 12px 64px; }
+  .end-head, .end-videos { width: min(88%, 156cqh); }
+}
+@container (width < 560px) or (height < 300px) {
+  .end-head, .end-videos { width: 92%; }
+  .end-head strong { display: none; }
+  .end-head { gap: 6px; }
+  .end-head button { font-size: 12px; padding: 0 8px; }
+  .end-pages { margin-left: auto; gap: 4px; }
+}
+@container (height < 225px) {
+  .end-screen { padding-block: 6px 56px; gap: 6px; }
+  .end-head button { height: 25px; }
+  .end-videos time { display: none; }
+}
+.boost-indicator {
+  position: absolute; top: 18px; left: 50%; transform: translateX(-50%); padding: 8px 16px;
+  display: flex; align-items: center; gap: 7px; border-radius: 20px; z-index: 2;
+  background: #160e18c9; color: white; font-weight: 600; pointer-events: none;
+}
 .center-play, .video-failure { position: absolute; inset: 0; z-index: 2; }
 .center-play { margin: auto; width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center; background: #16081499; backdrop-filter: blur(8px); }
 .center-play:not(.loading):hover { background: var(--primary); }

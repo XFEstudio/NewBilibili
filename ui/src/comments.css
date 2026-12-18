@@ -1,0 +1,51 @@
+.watch-comments { min-width: 0; }
+.watch-comments h2 { margin-bottom: 15px; }
+.watch-comments h2 small { margin-left: 5px; }
+.comment-form, .reply-form { display: flex; align-items: center; gap: 12px; }
+.comment-form, .comment-login { margin-bottom: 8px; }
+.comment-form input, .reply-form textarea {
+  flex: 1; min-width: 0; background: var(--input); color: var(--ink); border-radius: 10px;
+  font: inherit; font-size: 14px; line-height: 1.55; padding: 9px 13px; border: 1px solid transparent;
+}
+.comment-form input:focus, .reply-form textarea:focus { outline: 0; border-color: var(--accent); background: var(--bg); }
+.reply-form { flex-wrap: wrap; margin: 8px 0; color: var(--sub); }
+.reply-form label { width: 100%; color: var(--accent); font-size: 13px; overflow-wrap: anywhere; }
+.reply-form textarea { display: block; resize: vertical; min-height: 60px; width: 100%; margin-top: 7px; }
+.reply-form textarea::placeholder { color: var(--muted); }
+.reply-form small { margin-right: auto; }
+.comment-thread { padding: 17px 0; border-bottom: 1px solid var(--line); }
+.comment-item { --indent: 47px; position: relative; padding-left: var(--indent); border-radius: 9px; }
+.comment-item:focus { outline: 4px solid var(--soft); background: var(--soft); }
+.comment-name { color: var(--sub); font-weight: 600; max-width: 100%; height: 25px; }
+.comment-name .avatar { position: absolute; left: 0; top: 1px; width: 35px; height: 35px; font-size: 15px; }
+.comment-item p { white-space: pre-wrap; user-select: text; overflow-wrap: anywhere; line-height: 1.6; margin: 4px 0; }
+.comment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 17px; min-height: 24px; }
+.comment-actions button { color: var(--sub); font-size: 13px; gap: 4px; padding: 3px 0; }
+.comment-actions button:hover, .reply-form button[type=button]:hover { color: var(--accent); }
+.comment-replies {
+  border-radius: 12px; padding: 0 15px 2px; margin: 9px 0 0 47px; background: var(--rail);
+}
+.comment-replies .comment-item { --indent: 34px; margin: 5px 0 12px; }
+.comment-replies .comment-name { font-size: 13px; }
+.comment-replies .avatar { height: 24px; width: 24px; font-size: 12px; }
+.comment-replies .more-row { height: auto; min-height: 38px; margin: 0; font-size: 13px; }
+.reply-toggle {
+  position: sticky; top: 0; z-index: 1; width: 100%; height: 38px; justify-content: start;
+  background: var(--rail); color: var(--accent); font-size: 13px; gap: 4px;
+}
+.reply-toggle:hover { text-decoration: underline; }
+.comment-quote {
+  display: flex; align-items: baseline; text-align: left; justify-content: start; gap: 6px; margin: 4px 0 6px;
+  max-width: 100%; padding: 6px 10px; border-radius: 3px 8px 8px 3px; border-left: 3px solid var(--track);
+  font-size: 13px; color: var(--sub); background: var(--input); line-height: 1.5;
+}
+.comment-quote svg { align-self: center; }
+.comment-quote strong { max-width: 35%; font-weight: 500; flex-shrink: 0; color: var(--accent); }
+button.comment-quote span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.comment-quote:hover { background: var(--hover); border-color: var(--accent); }
+div.comment-quote { user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+@container (width < 650px) {
+  .comment-replies { margin-left: 10px; padding-inline: 9px; }
+  .comment-item { --indent: 40px; }
+  .comment-actions { gap: 10px; }
+}

@@ -48,6 +48,18 @@ public sealed class DanmakuTests
             item => Assert.Equal(new DanmakuItem(300, 5, 0xffffff, "好"), item));
     }
 
+    [Fact]
+    public async Task KeepsPerMessageSizeAndDefaultsMalformedSizesToStandard()
+    {
+        using var client = new HttpClient(new Stub([
+            10, 9, 16, 1, 24, 1, 32, 18, 58, 1, 65,
+            10, 9, 16, 2, 24, 1, 32, 36, 58, 1, 66,
+            10, 9, 16, 3, 24, 5, 32, 99, 58, 1, 67
+        ]));
+        var rows = await new DanmakuApi(client).GetAsync(10, 1, default);
+        Assert.Equal(new[] {18, 36, 25}, rows.Select(item => item.FontSize));
+    }
+
     [Theory]
     [InlineData("0A0908")]
     [InlineData("0AFFFFFFFFFFFFFFFFFFFF01")]

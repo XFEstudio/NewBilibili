@@ -15,6 +15,8 @@ internal sealed partial class AppWindow
     [DllImport("user32.dll", EntryPoint = "PostMessageW")]
     private static extern bool PostMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
 
+    private void RequestRestore() => PostMessage(Handle, WmSysCommand, ScRestore, IntPtr.Zero);
+
     public void RequestWindowCommand(string action)
     {
         var command = action switch

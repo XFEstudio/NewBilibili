@@ -12,7 +12,12 @@ internal sealed class ClientBridge : IDisposable
     private sealed record Parameters(
         string? Source, string? Cursor, string? Query, long Id, long Mid, bool Dark,
         string? Bvid, bool? Add, Guid? Attempt, long Aid, long Cid, long EpId, int Quality, bool Mp4,
-        int Segment, int Mode, int Color, string? Text, int Progress, int Page, int Count);
+        int Segment, int Mode, int Color, string? Text, int Progress, JsonElement Page, int Count,
+        string? Root, string? Parent, string? CommentId)
+    {
+        public int PageNumber => Page.ValueKind == JsonValueKind.Number && Page.TryGetInt32(out var number)
+            ? number : throw new ArgumentException();
+    }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly AppWindow _window;
@@ -50,6 +55,8 @@ internal sealed class ClientBridge : IDisposable
         }
         Post(new { @event = name });
     }
+
+    public void SendRoute(WindowRoute route) => Post(new { @event = "route", route });
 
     private void Post(object message)
     {
@@ -95,6 +102,19 @@ internal sealed class ClientBridge : IDisposable
         {
             case "windowState":
                 return _window.WindowState == FormWindowState.Maximized;
+            case "routeReady":
+                _window.RoutesReady();
+                return true;
+            case "openMain" when p == null || p.Page.ValueKind == JsonValueKind.Undefined:
+                _window.OpenWindow(false, null);
+                return true;
+            case "openMain" or "openPlayer" when p?.Page.ValueKind == JsonValueKind.String:
+                bool player = request.Method == "openPlayer";
+                _window.OpenWindow(player, WindowRoute.Create(p.Page.GetString()!, p.Query, player));
+                return true;
+            case "closePlayer":
+                _window.ClosePlayer();
+                return true;
             case "minimize" or "toggleMaximize" or "close":
                 _window.RequestWindowCommand(request.Method);
                 return true;
@@ -108,10 +128,10 @@ internal sealed class ClientBridge : IDisposable
             case "logout":
                 CancelLogin();
                 await _app.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.Cookies);
-                if (!_disposed) Notify("authChanged");
+                _window.AuthenticationChanged();
                 return true;
             case "profile" or "videos" or "following" or "folders" or "later" or "explore" or "follow" or "liveSend"
-                or "details" or "streams" or "actions" or "related" or "comments" or "like" or "coin"
+                or "details" or "streams" or "actions" or "related" or "comments" or "replies" or "commentDetail" or "like" or "coin"
                 or "favoriteFolders" or "favorite" or "comment" or "report" or "danmaku" or "sendDanmaku":
                 return await QueryAsync(request.Method, p, ct);
             default:
@@ -145,7 +165,7 @@ internal sealed class ClientBridge : IDisposable
             if (method == "startLogin") return await attempt.GenerateImageAsync();
             var state = await attempt.PollAsync(_app.CookieManager);
             if (attempt != _login) throw new OperationCanceledException();
-            if (state == "confirmed") Notify("authChanged");
+            if (state == "confirmed") _window.AuthenticationChanged();
             else if (state == "expired") CancelLogin();
             return state;
         }
@@ -209,13 +229,16 @@ internal sealed class ClientBridge : IDisposable
                 "details" when p != null => await player.GetDetailsAsync(p.Bvid, p.EpId, ct),
                 "streams" when p?.Cid > 0 => await player.GetStreamsAsync(p.Bvid, p.Cid, p.EpId, p.Quality, p.Mp4, ct),
                 "related" when p?.Bvid != null => await player.GetRelatedAsync(p.Bvid, ct),
-                "comments" when p?.Aid > 0 => await player.GetCommentsAsync(p.Aid, p.Page, ct),
+                "comments" when p?.Aid > 0 => await player.GetCommentsAsync(p.Aid, p.PageNumber, ct),
+                "replies" when p?.Aid > 0 && p.Root != null => await player.GetRepliesAsync(p.Aid, p.Root, p.PageNumber, ct),
+                "commentDetail" when p?.Aid > 0 && p.Root != null && p.CommentId != null =>
+                    await player.GetCommentDetailAsync(p.Aid, p.Root, p.CommentId, ct),
                 "actions" when p?.Aid > 0 => await player.GetActionsAsync(p.Aid, ct),
                 "like" when p?.Add is bool like => await player.SetLikeAsync(p.Aid, like, Csrf(), ct),
                 "favoriteFolders" when p?.Mid > 0 => await player.GetFavoriteFoldersAsync(p.Mid, p.Aid, ct),
                 "favorite" when p?.Add is bool save => await player.SetFavoriteAsync(p.Aid, p.Id, save, Csrf(), ct),
                 "coin" when p?.Aid > 0 => await player.AddCoinAsync(p.Aid, p.Count, Csrf(), ct),
-                "comment" when p?.Text != null => await player.AddCommentAsync(p.Aid, p.Text, Csrf(), ct),
+                "comment" when p?.Text != null => await player.AddCommentAsync(p.Aid, p.Text, p.Root, p.Parent, Csrf(), ct),
                 "report" when p?.Aid > 0 => await player.ReportAsync(p.Aid, p.Cid, p.Progress, Csrf(), ct),
                 "danmaku" when p?.Cid > 0 => await new DanmakuApi(http).GetAsync(p.Cid, p.Segment, ct),
                 "sendDanmaku" when p?.Text != null => await new DanmakuApi(http).SendAsync(

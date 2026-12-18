@@ -1,7 +1,7 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight, CircleAlert, FolderOpen, LoaderCircle, LockKeyhole, RefreshCw, Sparkles, VideoOff } from 'lucide-react'
 import { api } from './bridge'
-import { Feed } from './feed'
+import { Feed, FeedHistory } from './feed'
 import { AllPosts } from './Explore'
 import { observePageEnd, PageTrail, resolveFolderId } from './pagination'
 import { Avatar, Cards, Skeleton } from './Cards'
@@ -48,8 +48,10 @@ export function Blank({message, retry, signedOut, children}: {
 
 export function Home({visible}: {visible: boolean}) {
   const {profile, prefs, open} = useSession()
+  const home = useRef<HTMLDivElement>(null)
+  const [history] = useState(() => new FeedHistory(profile.loggedIn ? profile.mid : 0))
   const [feed] = useState(() => new Feed((source, cursor) => api.videos(source, cursor), {
-    loggedIn: profile.loggedIn, ratio: prefs.ratio, filters: prefs,
+    loggedIn: profile.loggedIn, ratio: prefs.ratio, filters: prefs, history,
   }))
   const [view, setView] = useState(() => feed.snapshot())
   const applied = useRef<typeof prefs | null>(null)
@@ -75,12 +77,16 @@ export function Home({visible}: {visible: boolean}) {
     return () => clearTimeout(timer)
   }, [feed, prefs, visible])
 
+  useLayoutEffect(() => {
+    if (visible && home.current && view.items.length) return history.observe(home.current, view.items)
+  }, [visible, view.items, history])
+
   const total = view.items.length
   const refresh = () => {
     document.querySelector('main')!.scrollTop = 0
     run('refresh')
   }
-  return <div hidden={!visible}>
+  return <div ref={home} hidden={!visible}>
     <div className="page-head home-head">
       <h1>为你推荐<Sparkles className="spark" size={21}/></h1>
       <Refresh busy={view.loading} action={refresh} mix />

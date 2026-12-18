@@ -4,9 +4,9 @@
   left: 0;
   padding: 0 3px;
   white-space: nowrap;
-  -webkit-text-stroke: 2.6px #191521d9;
+  -webkit-text-stroke: 2px #000e;
   paint-order: stroke fill;
-  text-shadow: 0 1px 3px #0008;
+  text-shadow: 0 1px 2px #0006;
 }
 .dm-layer .own { outline: 1px solid white; }
 .dm-layer .fixed { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
@@ -76,6 +76,14 @@
 .dm-options strong { color: var(--ink); font-size: 14px; }
 .dm-options label, .dm-choices, .dm-colors { gap: 8px; margin-top: 13px; }
 .dm-options input[type=range] { flex: 1; min-width: 0; }
+.dm-options.dm-display { width: min(344px,100%); max-height: min(410px,calc(100vh - 164px)); overscroll-behavior: contain; }
+.dm-heading { display: flex; justify-content: space-between; align-items: center; }
+.dm-heading button { color: var(--muted); font-size: 12px; }
+.dm-heading button:hover { color: var(--accent); }
+.dm-display .dm-choices button[aria-pressed=true] { text-decoration: line-through; }
+.dm-switches { margin-top: 12px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; }
+.dm-switches label { cursor: pointer; }
+.dm-switches input { cursor: pointer; accent-color: var(--primary); width: 15px; height: 15px; }
 .dm-options output { color: var(--accent); text-align: right; min-width: 38px; }
 .dm-choices button { height: 30px; flex: 1; border-radius: 7px; background: var(--input); }
 .dm-choices button:first-child { margin-left: 5px; }

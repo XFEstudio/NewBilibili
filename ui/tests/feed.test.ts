@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-import { Feed, type FeedSource, PAGE_SIZE } from '../src/feed'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Feed, FeedHistory, type FeedSource, PAGE_SIZE } from '../src/feed'
 import type { Page, Video } from '../src/types'
 
 function card(mid: number, options: Partial<Video> = {}): Video {
@@ -19,6 +19,7 @@ async function pages(source: FeedSource, cursor: string): Promise<Page<Video>> {
 }
 
 const signedIn = { loggedIn: true }
+afterEach(() => { vi.unstubAllGlobals() })
 
 describe('personalized recommendations', () => {
   it('defaults to 75%, evenly interleaved and stable across pagination', async () => {
@@ -209,5 +210,127 @@ describe('personalized recommendations', () => {
     const finite = new Feed(async () => ({ items: [card(1)] }), { ...signedIn, ratio: 100 })
     await finite.fill()
     expect((await finite.refresh()).items.map(v => v.mid)).toEqual([1])
+  })
+
+  it('holds the old order during pagination and rotates new creators ahead of recent ones', async () => {
+    const uploads = (mid: number, count: number) =>
+      Array.from({length: count}, (_, i) => card(mid, {bvid: 'BV' + mid + 'x' + i}))
+    const fetch = vi.fn(async (source: FeedSource, cursor: string) => {
+      if (source === 'discover') return {items: videos(1000, 20)}
+      if (!cursor) return {items: [...videos(1, 15), ...uploads(15, 5)], next: '2'}
+      if (cursor === '2') return {items: [card(15), ...uploads(14, 12)], next: '3'}
+      return {items: [...uploads(20, 4), ...uploads(21, 4), ...videos(22, 8)], next: '4'}
+    })
+    const feed = new Feed(fetch, signedIn)
+    const first = await feed.fill()
+    const loading = feed.loadMore()
+    expect(feed.snapshot().items).toEqual(first.items)
+    const second = await loading
+    expect(second.items.slice(0, 20)).toEqual(first.items)
+    expect(second.followCount).toBe(30)
+    expect(new Set(second.items.map(v => v.bvid)).size).toBe(40)
+    const authors = second.items.slice(20).filter(v => v.followed).map(v => v.mid)
+    expect(authors.slice(0, 10)).toEqual([20, 21, 22, 23, 24, 25, 26, 27, 28, 29])
+    expect(authors.slice(10, 12)).toEqual([14, 15])
+    expect(fetch.mock.calls).toEqual([['following', ''], ['discover', ''], ['following', '2'], ['following', '3']])
+  })
+
+  it('keeps the same BV prefix when a discovery creator turns out to be followed', async () => {
+    const feed = new Feed(async (source, cursor) => {
+      if (source === 'discover') return {items: videos(100, 20)}
+      if (!cursor) return {items: videos(1, 15), next: '2'}
+      return {items: [card(100), ...videos(16, 20)]}
+    }, signedIn)
+    const first = await feed.fill()
+    const second = await feed.loadMore()
+    expect(second.items.slice(0, 20).map(v => v.bvid)).toEqual(first.items.map(v => v.bvid))
+    expect(second.items.filter(v => v.mid === 100)).toMatchObject([{followed: true}])
+    expect(second.followCount).toBe(30)
+    expect(second.items).toHaveLength(40)
+  })
+
+  it('still fills pages with a single creator without fetching unbounded lookahead', async () => {
+    const fetch = vi.fn(async (source: FeedSource, cursor: string) => {
+      const page = await pages(source, cursor)
+      if (source === 'following') page.items.forEach(v => { v.mid = 1 })
+      return page
+    })
+    const feed = new Feed(fetch, signedIn)
+    await feed.fill()
+    fetch.mockClear()
+    const second = await feed.loadMore()
+    expect(second.followCount).toBe(30)
+    expect(second.items).toHaveLength(40)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect((await feed.loadMore()).followCount).toBe(45)
+    expect(fetch.mock.calls.length).toBeLessThanOrEqual(3)
+  })
+})
+
+describe('recommendation impressions', () => {
+  function storage() {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+    })
+    return store
+  }
+
+  it('records visible cards only, ignoring prefetch, hidden windows and stale observers', async () => {
+    storage()
+    const doc = Object.assign(new EventTarget(), {hidden: false})
+    vi.stubGlobal('document', doc)
+    const cards = [{}, {}, {}, {}] as Element[]
+    const home = {querySelectorAll: () => cards, closest: () => null} as unknown as HTMLElement
+    let notify!: (index: number, fraction: number) => void
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb: IntersectionObserverCallback) {
+        notify = (index, fraction) => cb([{target: cards[index], isIntersecting: fraction > 0,
+          intersectionRatio: fraction} as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+      }
+      disconnect() {}
+      observe() {}
+      unobserve() {}
+    })
+    const history = new FeedHistory(1)
+    const feed = new Feed(pages, {...signedIn, history, ratio: 100})
+    const first = await feed.fill()
+    const stop = history.observe(home, first.items)
+    notify(0, .5)
+    notify(1, .1)
+    doc.hidden = true
+    notify(2, 1)
+    stop?.()
+    doc.hidden = false
+    notify(3, 1)
+    expect(new FeedHistory(1).startBatch()).toEqual(['BV1'])
+    expect(feed.snapshot().items).toEqual(first.items)
+    expect((await feed.refresh()).items.slice(0, 3).map(v => v.mid)).toEqual([2, 3, 4])
+  })
+
+  it('retains up to 120 followed IDs per account, falling back to older impressions first', async () => {
+    const store = storage()
+    const history = new FeedHistory(42)
+    history.record(videos(1, 140).map(v => ({...v, followed: true})))
+    history.record([card(141)])
+    new FeedHistory(0).record([card(142, {followed: true})])
+    expect(store.size).toBe(1)
+    const saved = new FeedHistory(42).startBatch()
+    expect(saved).toHaveLength(120)
+    expect(saved[0]).toBe('BV21')
+    expect(saved.at(-1)).toBe('BV140')
+    expect(new FeedHistory(43).startBatch()).toEqual([])
+    const feed = new Feed(async () => ({items: [card(140), card(21), card(141), card(1)]}),
+      {...signedIn, ratio: 100, history: new FeedHistory(42)})
+    expect((await feed.fill()).items.map(v => v.mid)).toEqual([141, 1, 21, 140])
+  })
+
+  it('keeps in-session preferences when local storage is inaccessible', () => {
+    const blocked = () => { throw Error('storage disabled') }
+    vi.stubGlobal('localStorage', {getItem: blocked, setItem: blocked})
+    const history = new FeedHistory(123)
+    history.record([card(1, {followed: true})])
+    expect(history.startBatch()).toEqual(['BV1'])
   })
 })

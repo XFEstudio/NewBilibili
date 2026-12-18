@@ -160,6 +160,105 @@ public sealed class PlaybackTests
     }
 
     [Fact]
+    public async Task FetchesThreadPreviewsAndPagesWithoutRoundingReplyOrParentIds()
+    {
+        const string root = "987654321123456789";
+        const string parent = "987654321123456790";
+        var child = new
+        {
+            rpid = 987654321123456791L, root_str = root, parent_str = parent, parent = 99,
+            mid = 1, member = new { uname = "小白" }, content = new { message = "回复 @楼下 :确实" }
+        };
+        var stub = new Stub(
+            Response(new { page = new { size = 20, count = 100 }, replies = new[] {
+                new { rpid_str = root, count = 42, rcount = 32, content = new { message = "主题" }, replies = new[] { child } }
+            } }),
+            Response(new { page = new { size = 2, count = 5 }, replies = new object[] {
+                new { rpid_str = parent, root_str = root, parent_str = root, content = new { message = "楼下" } }, child
+            } }),
+            Response(new { page = new { size = 2, count = 5 }, replies = new[] {
+                new { rpid = 10, root_str = "9", content = new { message = "其他楼" } }
+            } }));
+        using var http = new HttpClient(stub);
+        var api = new PlaybackApi(http);
+        var comments = await api.GetCommentsAsync(44, 1, default);
+        Assert.Null(comments.Next); // A guest may see a short list.
+        var thread = Assert.Single(comments.Items);
+        Assert.Equal(32, thread.ReplyCount);
+        Assert.Null(thread.Parent);
+        var preview = Assert.Single(thread.Preview);
+        Assert.Equal("987654321123456791", preview.Id);
+        Assert.Equal(parent, preview.Parent);
+        Assert.Equal("小白", preview.Name);
+        var page = await api.GetRepliesAsync(44, root, 2, default);
+        Assert.Equal("3", page.Next);
+        Assert.Equal(root, page.Items[0].Parent);
+        Assert.Equal(page.Items[0].Id, page.Items[1].Parent);
+        Assert.Equal(preview.Text, page.Items[1].Text);
+        Assert.Empty(page.Items[1].Preview);
+        Assert.Equal("/x/v2/reply/reply?type=1&oid=44&root=" + root + "&pn=2&ps=20", stub.Requests[1].Path);
+        Assert.Empty((await api.GetRepliesAsync(44, root, 3, default)).Items);
+    }
+
+    [Fact]
+    public async Task QuoteLookupRejectsDeletedOrUnrelatedComments()
+    {
+        var found = Response(new { root = new { rpid = 10, oid = 44, root = 9, parent = 9, content = new { message = "原文" } } });
+        var stub = new Stub(found, found, found, found, """{"code":12006,"message":"sensitive"}""");
+        using var http = new HttpClient(stub);
+        var api = new PlaybackApi(http);
+        var original = await api.GetCommentDetailAsync(44, "9", "10", default);
+        Assert.Equal("原文", original.Text);
+        Assert.Equal("/x/v2/reply/detail?type=1&oid=44&root=10", Assert.Single(stub.Requests).Path);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.GetCommentDetailAsync(44, "9", "11", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.GetCommentDetailAsync(44, "8", "10", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.GetCommentDetailAsync(88, "9", "10", default));
+        var deleted = await Assert.ThrowsAsync<InvalidOperationException>(() => api.GetCommentDetailAsync(44, "9", "10", default));
+        Assert.Equal("原评论已删除或不可见", deleted.Message);
+    }
+
+    [Fact]
+    public async Task DistinguishesNewCommentsDirectAndNestedRepliesAndNeverRetriesOnFailure()
+    {
+        const string root = "987654321123456789";
+        const string parent = "987654321123456790";
+        const string reply = "回复 @小明 :「内容」\n很好 & root=1";
+        var stub = new Stub(Ok, Ok, Ok, "invalid");
+        using var http = new HttpClient(stub);
+        var api = new PlaybackApi(http);
+        Assert.True(await api.AddCommentAsync(44, "新评论", null, null, "token", default));
+        Assert.True(await api.AddCommentAsync(44, "新回复", root, root, "token", default));
+        Assert.True(await api.AddCommentAsync(44, reply, root, parent, "token", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.AddCommentAsync(44, reply, root, parent, "token", default));
+        Assert.Equal(4, stub.Requests.Count);
+        Assert.All(stub.Requests, req =>
+        {
+            Assert.Equal(HttpMethod.Post, req.Method);
+            Assert.Equal("/x/v2/reply/add", req.Path);
+            Assert.EndsWith("csrf=token", req.Form);
+        });
+        Assert.DoesNotContain("&root=", stub.Requests[0].Form);
+        Assert.DoesNotContain("&parent=", stub.Requests[0].Form);
+        Assert.Contains($"&root={root}&parent={root}&", stub.Requests[1].Form);
+        Assert.Contains($"&root={root}&parent={parent}&", stub.Requests[2].Form);
+        Assert.Contains("message=" + reply + "&plat=", WebUtility.UrlDecode(stub.Requests[2].Form));
+    }
+
+    [Fact]
+    public async Task RejectsIncompleteOrInvalidThreadReferencesBeforeMakingRequests()
+    {
+        var stub = new Stub();
+        using var http = new HttpClient(stub);
+        var api = new PlaybackApi(http);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.GetRepliesAsync(44, "2&oid=1", 1, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.GetRepliesAsync(44, "1", 0, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.GetCommentDetailAsync(44, "1", "3#foo", default));
+        foreach (var (root, parent) in new[] { ("1", (string?)null), (null, "2"), ("", "2"), ("0", "2"), ("1", "foo") })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => api.AddCommentAsync(44, "消息", root, parent, "token", default));
+        Assert.Empty(stub.Requests);
+    }
+
+    [Fact]
     public async Task FavoriteFoldersAreScopedToTheUserAndSelectedVideo()
     {
         var stub = new Stub(Response(new

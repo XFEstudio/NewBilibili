@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace NewBilibili.Core.Api;
 
 // Progress is always measured from the beginning of the current part, in milliseconds.
-public sealed record DanmakuItem(int Progress, int Mode, int Color, string Text);
+public sealed record DanmakuItem(int Progress, int Mode, int Color, string Text, int FontSize = 25);
 
 public sealed class DanmakuApi(HttpClient http)
 {

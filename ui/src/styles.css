@@ -136,6 +136,11 @@ nav::-webkit-scrollbar { width: 3px; }
 }
 .row { gap: 14px; }
 .controls { gap: 2px; }
+.controls .show-main { gap: 7px; margin-right: 12px; color: var(--sub); font-size: 14px; }
+.show-main img { width: 28px; }
+.show-main:hover { color: var(--accent); }
+.window-caption { color: var(--muted); font-size: 13px; }
+.window-mode button { min-width: 125px; gap: 8px; }
 .icon { width: 34px; height: 34px; border-radius: 9px; color: var(--sub); }
 .icon svg { width: 20px; height: 20px; }
 .collapse { margin-right: 10px; }

@@ -24,7 +24,7 @@ internal static class DanmakuSegment
     private static DanmakuItem? ReadItem(ReadOnlySpan<byte> bytes)
     {
         var element = new Reader(bytes);
-        ulong progress = 0, mode = 0, color = 0;
+        ulong progress = 0, mode = 0, color = 0, fontSize = 25;
         string? text = null;
         while (element.Read(out var field))
         {
@@ -32,6 +32,7 @@ internal static class DanmakuSegment
             {
                 case 2: progress = element.Number; break;
                 case 3: mode = element.Number; break;
+                case 4 when element.Number is >= 12 and <= 64: fontSize = element.Number; break;
                 case 5: color = element.Number; break;
                 case 7 when element.Bytes.Length is > 0 and <= 512:
                     text = Encoding.UTF8.GetString(element.Bytes).Trim();
@@ -40,7 +41,7 @@ internal static class DanmakuSegment
         }
         if (mode is < 1 or > 6 || progress > int.MaxValue || color > 0xffffff ||
             string.IsNullOrEmpty(text) || text.Any(char.IsControl)) return null;
-        return new((int)progress, (int)mode, (int)color, text);
+        return new((int)progress, (int)mode, (int)color, text, (int)fontSize);
     }
 
     // Bound every field by its parent slice. Unknown extensions are skipped by wire type.

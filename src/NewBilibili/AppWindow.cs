@@ -8,6 +8,7 @@ internal sealed partial class AppWindow : Form
 {
     private readonly WebView2 _app = new() { Dock = DockStyle.Fill, AllowExternalDrop = false };
     private readonly string? _capture, _playback;
+    private readonly bool _dualProbe, _endProbe;
     private readonly CancellationTokenSource _closing = new();
     private ClientBridge? _bridge;
     private bool _dark;
@@ -18,10 +19,12 @@ internal sealed partial class AppWindow : Form
 
     public int ExitCode { get; private set; }
 
-    public AppWindow(string? capture, string? playback)
+    public AppWindow(string? capture, string? playback, bool dualProbe = false, bool endProbe = false)
     {
         _capture = capture;
         _playback = playback;
+        _dualProbe = dualProbe;
+        _endProbe = endProbe;
         Text = "NewBilibili";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.White;
@@ -51,6 +54,7 @@ internal sealed partial class AppWindow : Form
     protected override async void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (Disposing || IsDisposed) return;
         var ct = _closing.Token;
         try
         {
@@ -61,9 +65,12 @@ internal sealed partial class AppWindow : Form
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "NewBilibili", "WebView2")
                 : Path.Combine(Path.GetTempPath(), "NewBilibili.Smoke", "WebView2");
-            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: data,
-                options: _playback == null ? null : new CoreWebView2EnvironmentOptions(
-                    additionalBrowserArguments: "--autoplay-policy=no-user-gesture-required"));
+            // The play gesture belongs to the list WebView; it cannot transfer to a new
+            // WebView. Enable playback in this app-only environment, which blocks external pages.
+            var environment = _main?._app.CoreWebView2.Environment ??
+                await CoreWebView2Environment.CreateAsync(userDataFolder: data,
+                    options: new CoreWebView2EnvironmentOptions(
+                        additionalBrowserArguments: "--autoplay-policy=no-user-gesture-required"));
             ct.ThrowIfCancellationRequested();
             if (_capture == null)
                 await _app.EnsureCoreWebView2Async(environment);
@@ -81,13 +88,29 @@ internal sealed partial class AppWindow : Form
             web.SetVirtualHostNameToFolderMapping(BrowserPolicy.Host, content,
                 CoreWebView2HostResourceAccessKind.Deny);
             _bridge = new ClientBridge(this, web);
+            if (_capture != null) web.IsMuted = true;
+            if (_main != null)
+            {
+                var first = _waitingRoute ?? throw new InvalidOperationException();
+                _waitingRoute = null;
+                web.Navigate(BrowserPolicy.Home + first.PlayerHash());
+                return;
+            }
             if (_playback != null && _capture != null)
             {
-                web.IsMuted = true;
+                if (_dualProbe)
+                {
+                    web.Navigate(BrowserPolicy.Home);
+                    ExitCode = await ProbePairAsync(_playback, _capture, ct) ? 0 : 3;
+                    Close();
+                    return;
+                }
                 var route = _playback.StartsWith("ep") ? "https://www.bilibili.com/bangumi/play/" + _playback :
                     _playback.StartsWith("live") ? "https://live.bilibili.com/" + _playback[4..] : _playback;
                 web.Navigate(BrowserPolicy.Home + "#" + route);
-                ExitCode = await SmokeCapture.PlayAsync(web, _capture, ct) ? 0 : 3;
+                var passed = _endProbe ? await EndCapture.RunAsync(web, _capture, ct)
+                    : await SmokeCapture.PlayAsync(web, _capture, ct);
+                ExitCode = passed ? 0 : 3;
                 Close();
                 return;
             }
@@ -149,7 +172,7 @@ internal sealed partial class AppWindow : Form
 
     public void SetFullScreen(bool enabled)
     {
-        if (enabled == (_fullScreen != null)) return;
+        if (_capture != null || enabled == (_fullScreen != null)) return;
         if (enabled)
         {
             var screen = Screen.FromControl(this);
@@ -168,6 +191,7 @@ internal sealed partial class AppWindow : Form
 
     public bool SetCompact(bool enabled)
     {
+        if (_capture != null) return false;
         if (enabled == (_compact != null)) return enabled;
         if (_fullScreen != null) return _compact != null;
         if (enabled)
@@ -190,6 +214,11 @@ internal sealed partial class AppWindow : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _closing.Cancel();
+        if (_main != null)
+        {
+            if (_main._player == this) _main._player = null;
+        }
+        else _player?.Close();
         _bridge?.Dispose();
         _closing.Dispose();
         base.OnFormClosed(e);
