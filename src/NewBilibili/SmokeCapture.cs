@@ -15,6 +15,10 @@ internal static class SmokeCapture
             const rect = img.getBoundingClientRect();
             return rect.top < innerHeight && rect.bottom > 0 && rect.width > 0;
           });
+          const header = document.querySelector('.titlebar');
+          const controls = [...document.querySelectorAll('.window-buttons button')];
+          const search = document.querySelector('form.search');
+          const region = element => element && getComputedStyle(element).getPropertyValue('-webkit-app-region');
           return {
             url: location.href,
             viewport: [innerWidth, innerHeight], dpr: devicePixelRatio,
@@ -22,13 +26,17 @@ internal static class SmokeCapture
             cards: document.querySelectorAll('.video-card').length,
             loaded: covers.filter(loaded).length,
             visibleCovers: visible.length, visibleLoaded: visible.filter(loaded).length,
-            ratio: document.querySelector('.ratio output')?.textContent,
+            headerTop: header?.getBoundingClientRect().top,
+            regions: [region(header), region(search), region(controls[0])],
+            buttons: controls.map(button => button.title),
+            ratioHidden: !document.querySelector('.ratio, .feed-summary') &&
+              !document.body.innerText.includes('关注占比'),
             text: (document.body?.innerText ?? '').slice(0, 500)
           };
         })()
         """;
 
-    public static async Task<bool> RunAsync(CoreWebView2 web, string path, CancellationToken ct)
+    public static async Task<bool> RunAsync(Form window, CoreWebView2 web, string path, CancellationToken ct)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var elapsed = Stopwatch.StartNew();
@@ -48,7 +56,15 @@ internal static class SmokeCapture
                 break;
         } while (elapsed.Elapsed < TimeSpan.FromSeconds(40));
 
-        await File.WriteAllTextAsync(Path.ChangeExtension(path, ".json"), snapshot, ct);
+        var view = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(snapshot) ?? [];
+        var inset = window.PointToScreen(Point.Empty).Y - window.Top;
+        view["nativeTopInsetPx"] = JsonSerializer.SerializeToElement(inset);
+        view["dpi"] = JsonSerializer.SerializeToElement(window.DeviceDpi);
+        ready &= inset >= 0 && inset <= window.LogicalToDeviceUnits(5) &&
+                 view.TryGetValue("headerTop", out var top) && top.GetDouble() == 0 &&
+                 view["buttons"].GetArrayLength() == 3 && view["ratioHidden"].GetBoolean() &&
+                 !view["overflow"].GetBoolean();
+        await File.WriteAllTextAsync(Path.ChangeExtension(path, ".json"), JsonSerializer.Serialize(view), ct);
         await using var stream = File.Create(path);
         await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
         return ready;

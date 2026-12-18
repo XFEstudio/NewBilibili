@@ -90,6 +90,11 @@ internal sealed class ClientBridge : IDisposable
         var p = request.Params;
         switch (request.Method)
         {
+            case "windowState":
+                return _window.WindowState == FormWindowState.Maximized;
+            case "minimize" or "toggleMaximize" or "close":
+                _window.RequestWindowCommand(request.Method);
+                return true;
             case "theme":
                 _window.SetTheme(p?.Dark == true);
                 return true;

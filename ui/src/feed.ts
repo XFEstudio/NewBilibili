@@ -135,20 +135,12 @@ export class Feed {
     let notice = ''
     if (!pending && p < 100 && this.batch.discover.failed && !d) {
       notice = f ? '发现视频加载失败，暂时只展示关注投稿。' : '视频加载失败，请稍后重试。'
-    } else if (!this.loggedIn) {
-      notice = '登录后按关注占比推荐，目前展示发现视频。'
     } else if (!pending && p > 0 && this.batch.following.failed) {
       notice = !f && d ? '关注投稿加载失败，暂时展示发现视频。' : '关注投稿加载失败，请稍后重试。'
     } else if (!pending && !items.length && !hasMore) {
       notice = p === 100 ? '暂无符合条件的关注投稿。' : '暂无符合条件的视频。'
-    } else if (!pending && d && !f && quota(size) > 0) {
-      notice = '暂无符合条件的关注投稿，目前展示发现视频。'
     } else if (!pending && !items.length && (this.batch.following.visited.size || this.batch.discover.visited.size)) {
       notice = '本批没有符合条件的视频，可继续加载。'
-    } else if (!pending && p < 100 && f && f < quota(size)) {
-      notice = '关注投稿较少，已按比例减少发现视频。'
-    } else if (!pending && f > quota(size)) {
-      notice = '发现视频不足，已用关注投稿补充。'
     }
     return { items, ratio: this.ratio, followCount: f, hasMore, loading: !!pending, notice }
   }

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight, CircleAlert, FolderOpen, LoaderCircle, LockKeyhole, RefreshCw, Sparkles, VideoOff } from 'lucide-react'
 import { api } from './bridge'
 import { Feed } from './feed'
-import { Ratio } from './preferences'
 import { Avatar, Cards, Skeleton } from './Cards'
 import { useSession } from './context'
 import { spaceUrl } from './utils'
@@ -38,7 +37,7 @@ function Blank({message, retry, signedOut, children}: {
 }
 
 export function Home({visible}: {visible: boolean}) {
-  const {profile, prefs, save, login, open} = useSession()
+  const {profile, prefs, open} = useSession()
   const [feed] = useState(() => new Feed((source, cursor) => api.videos(source, cursor), {
     loggedIn: profile.loggedIn, ratio: prefs.ratio, filters: prefs,
   }))
@@ -65,20 +64,10 @@ export function Home({visible}: {visible: boolean}) {
   }
   return <div hidden={!visible}>
     <div className="page-head home-head">
-      <div>
-        <h1>为你推荐<Sparkles className="spark" size={21}/></h1>
-        <div className="feed-summary">
-          {!profile.loggedIn ?
-            <><button onClick={login}>登录</button> 后按关注比例推荐，当前展示发现视频</> :
-            <>{total ? <>已关注 <b>{view.followCount}</b> &nbsp;·&nbsp; 发现 <b>{total - view.followCount}</b></> : '来自关注动态与发现'}</>}
-        </div>
-      </div>
-      <div className="row">
-        <Ratio prefs={prefs} save={save} />
-        <Refresh busy={view.loading} action={refresh} mix />
-      </div>
+      <h1>为你推荐<Sparkles className="spark" size={21}/></h1>
+      <Refresh busy={view.loading} action={refresh} mix />
     </div>
-    {profile.loggedIn && total > 0 && view.notice && <p className="notice" role="status">{view.notice}</p>}
+    {total > 0 && view.notice && <p className="notice" role="status">{view.notice}</p>}
     {total ? <>
       <Cards videos={view.items} home />
       <More busy={view.loading} more={view.hasMore} load={() => run('loadMore')} />

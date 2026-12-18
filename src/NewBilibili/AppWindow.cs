@@ -4,7 +4,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace NewBilibili;
 
-internal sealed class AppWindow : Form
+internal sealed partial class AppWindow : Form
 {
     private readonly WebView2 _app = new() { Dock = DockStyle.Fill, AllowExternalDrop = false };
     private readonly string? _capture;
@@ -84,7 +84,7 @@ internal sealed class AppWindow : Form
             web.Navigate(BrowserPolicy.Home);
             if (_capture != null)
             {
-                ExitCode = await SmokeCapture.RunAsync(web, _capture, ct) ? 0 : 3;
+                ExitCode = await SmokeCapture.RunAsync(this, web, _capture, ct) ? 0 : 3;
                 Close();
             }
         }

@@ -20,14 +20,14 @@ export function Settings({prefs, save}: Props) {
     <h1>偏好设置</h1>
     <section>
       <h2>首页推荐</h2>
-      <p>登录后从关注动态和发现视频中混排。设置随时生效，在这台电脑上保存。</p>
+      <p>登录后，首页会按这个目标占比推荐已关注 UP 主的视频。调整后自动保存在本机。</p>
       <div className="row">
         <Ratio {...{prefs, save}} />
-        <button className="text-btn" onClick={() => save({ratio: DEFAULT_RATIO})}><RotateCcw size={15} />恢复 75%</button>
+        <button className="text-btn" onClick={() => save({ratio: DEFAULT_RATIO})}><RotateCcw size={15} />恢复 {DEFAULT_RATIO}%</button>
       </div>
       <div className="presets">
         {[[0,'只看发现'], [25,'偏向发现'], [50,'各占一半'], [75,'优先关注'], [100,'只看关注']].map(([ratio, label]) =>
-          <button key={ratio} className={ratio === prefs.ratio ? 'active' : ''} onClick={() => save({ratio: Number(ratio)})}>
+          <button key={ratio} className={ratio === prefs.ratio ? 'active' : ''} aria-pressed={ratio === prefs.ratio} onClick={() => save({ratio: Number(ratio)})}>
             {ratio === prefs.ratio && <Check size={15} />}{label}
           </button>)}
       </div>
@@ -61,6 +61,6 @@ export function Settings({prefs, save}: Props) {
       <h2>已隐藏 {prefs.hiddenIds.length} 个视频</h2>
       <button className="text-btn" disabled={!prefs.hiddenIds.length} onClick={() => save({hiddenIds: []})}>全部恢复</button>
     </section>
-    <p>NewBilibili 0.1.0 · 非官方桌面客户端</p>
+    <p>NewBilibili 0.1.1 · 非官方桌面客户端</p>
   </div>
 }

@@ -44,6 +44,7 @@ internal static class BrowserPolicy
         web.NavigationStarting += (_, e) => e.Cancel = !(local ? IsAppPage(e.Uri) : IsOfficial(e.Uri));
         if (local)
         {
+            web.Settings.IsNonClientRegionSupportEnabled = true;
             web.NewWindowRequested += (_, e) => e.Handled = true;
             web.FrameNavigationStarting += (_, e) => e.Cancel = true;
         }

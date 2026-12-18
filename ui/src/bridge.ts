@@ -36,6 +36,8 @@ function request<T>(method: string, params: object = {}): Promise<T> {
 }
 
 export const api = {
+  isMaximized: () => request<boolean>('windowState'),
+  windowCommand: (action: 'minimize' | 'toggleMaximize' | 'close') => request<boolean>(action),
   profile: () => request<Profile>('profile'),
   login: () => request<boolean>('login'),
   logout: () => request<boolean>('logout'),
@@ -46,7 +48,7 @@ export const api = {
     request<Page<Video>>('videos', {source, cursor, query, id}),
   folders: (mid: number) => request<Folder[]>('folders', {mid}),
   following: (mid: number, cursor = '') => request<Page<Creator>>('following', {mid, cursor}),
-  on(name: 'authChanged' | 'siteClosed', callback: () => void) {
+  on(name: 'authChanged' | 'siteClosed' | 'windowState', callback: () => void) {
     events.addEventListener(name, callback)
     return () => events.removeEventListener(name, callback)
   },

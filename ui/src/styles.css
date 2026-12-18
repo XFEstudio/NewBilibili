@@ -14,7 +14,7 @@
   --soft: #e5efff;
   --track: #dbe4f0;
   --shadow: 0 6px 32px #2737521f, 0 1px 5px #1c284309;
-  --header: 78px;
+  --header: 66px;
   --inset: clamp(22px, 2.35vw, 48px);
   --round: 12px;
   background: var(--bg);
@@ -92,16 +92,44 @@ nav::-webkit-scrollbar { width: 3px; }
 .compact .nav-item span, .compact .brand strong, .compact .nav-label { display: none; }
 .compact .brand, .compact .nav-item { justify-content: center; padding: 0; }
 .workspace { flex: 1; min-width: 0; }
-header {
+.titlebar {
   height: var(--header);
-  padding: 0 var(--inset) 0 calc(var(--inset) - 7px);
+  padding-left: calc(var(--inset) - 7px);
   display: flex;
   align-items: center;
-  gap: clamp(18px, 2.4vw, 45px);
+  gap: clamp(16px, 1.75vw, 32px);
   flex-shrink: 0;
   border-bottom: 1px solid var(--line);
 }
-.controls, .actions, .row, .search, .account, .ratio, .card-bottom, .stats, .stats span, .feed-summary {
+.titlebar, .splash {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.titlebar :is(.actions, .controls, .search, button, input, .popup), .window-buttons {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.window-buttons {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  position: relative;
+  flex: none;
+}
+.window-buttons::before {
+  content: "";
+  position: absolute;
+  top: calc(50% - 11px);
+  height: 22px;
+  border-left: 1px solid var(--line);
+}
+.splash .window-buttons { position: absolute; top: 0; right: 0; height: var(--header); }
+.window-buttons button { width: 44px; color: var(--sub); }
+.window-buttons button:hover { background: var(--hover); color: var(--ink); }
+.window-buttons button:focus-visible { outline-offset: -3px; }
+.window-buttons .close:hover { color: white; background: #df2d39; }
+.window-buttons svg { stroke-width: 1.5; }
+.controls, .actions, .row, .search, .account, .ratio, .card-bottom, .stats, .stats span {
   display: flex;
   align-items: center;
 }
@@ -143,8 +171,8 @@ kbd { font: 12px 'Segoe UI'; border: 1px solid var(--line); width: 20px; line-he
 .login:hover, .primary:hover { background: #0568ed; }
 .secondary { border: 1px solid var(--line); color: var(--sub); }
 .secondary:hover:not(:disabled) { background: var(--input); color: var(--accent); border-color: var(--track); }
-.text-btn, .feed-summary button, .session-error button { color: var(--accent); }
-.text-btn:hover, .feed-summary button:hover { text-decoration: underline; }
+.text-btn, .session-error button { color: var(--accent); }
+.text-btn:hover { text-decoration: underline; }
 .account { position: relative; }
 .avatar {
   display: inline-flex;
@@ -186,9 +214,6 @@ main {
 .page-head .row { flex-shrink: 0; }
 h1 { font-size: 25px; font-weight: 700; line-height: 1.4; letter-spacing: -.6px; }
 .spark { color: var(--accent); margin-left: 9px; vertical-align: -1px; fill: var(--soft); }
-.feed-summary { color: var(--muted); font-size: 13px; min-height: 19px; margin-top: 6px; }
-.feed-summary b { color: var(--sub); font-weight: 500; margin-left: 4px; }
-.feed-summary button { margin-right: 4px; }
 .ratio {
   gap: 8px;
   font-size: 14px;
@@ -342,7 +367,7 @@ input[type=range]:hover::-webkit-slider-thumb { transform: scale(1.12); }
   .nav-item span, .brand strong, .nav-label, .collapse { display: none; }
   .brand, .nav-item { justify-content: center; padding: 0; }
   .actions { gap: 7px; }
-  .home-head .row { gap: 9px; }
+  .window-buttons button { width: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

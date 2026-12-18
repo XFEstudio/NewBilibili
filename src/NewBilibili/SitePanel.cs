@@ -1,5 +1,6 @@
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using System.Runtime.InteropServices;
 
 namespace NewBilibili;
 
@@ -13,6 +14,7 @@ internal sealed class SitePanel : UserControl
     private readonly Button _forward;
     private readonly Button _external;
     private readonly Button _compact;
+    private readonly Button _maximize;
     private readonly Label _title = new()
     {
         Dock = DockStyle.Fill, AutoEllipsis = true, UseMnemonic = false,
@@ -32,7 +34,7 @@ internal sealed class SitePanel : UserControl
             Dock = DockStyle.Top,
             Height = window.LogicalToDeviceUnits(44),
             Padding = new Padding(window.LogicalToDeviceUnits(6), 0, window.LogicalToDeviceUnits(6), 0),
-            ColumnCount = 8, RowCount = 1,
+            ColumnCount = 11, RowCount = 1,
             BackColor = dark ? BackColor : Color.FromArgb(246, 248, 251)
         };
         for (var i = 0; i < _bar.ColumnCount; i++)
@@ -45,13 +47,55 @@ internal sealed class SitePanel : UserControl
         _back.Enabled = _forward.Enabled = false;
         Button("刷新", "刷新网页", () => _web.CoreWebView2?.Reload());
         _bar.Controls.Add(_title);
+        _title.MouseDown += TitleMouseDown;
+        _bar.MouseDown += TitleMouseDown;
         _external = Button("浏览器打开", "使用默认浏览器打开当前网页", OpenExternal);
         _compact = Button("小窗置顶", "切换置顶小窗", _window.ToggleCompact);
         Button("全屏", "全屏 (F11) · 按 Esc 退出", _window.ToggleFullScreen);
+        CaptionButton("\uE921", "最小化", "minimize");
+        _maximize = CaptionButton("\uE922", "最大化", "toggleMaximize");
+        UpdateCaption(window.WindowState == FormWindowState.Maximized);
+        var close = CaptionButton("\uE8BB", "关闭", "close");
+        close.FlatAppearance.MouseOverBackColor = Color.FromArgb(224, 44, 55);
         Controls.Add(_web);
         Controls.Add(_bar);
         _web.KeyDown += OnWebKeyDown;
         _loginMonitor.Tick += OnCheckLogin;
+    }
+
+    private Button CaptionButton(string glyph, string name, string command)
+    {
+        var button = Button(glyph, name, () => _window.RequestWindowCommand(command));
+        button.Font = new Font("Segoe MDL2 Assets", 9);
+        button.AccessibleName = name;
+        button.AutoSize = false;
+        button.Width = _window.LogicalToDeviceUnits(40);
+        button.Anchor = AnchorStyles.Top | AnchorStyles.Bottom;
+        button.Margin = Padding.Empty;
+        return button;
+    }
+
+    public void UpdateCaption(bool maximized)
+    {
+        _maximize.Text = maximized ? "\uE923" : "\uE922";
+        _maximize.AccessibleName = maximized ? "还原" : "最大化";
+        _tips.SetToolTip(_maximize, _maximize.AccessibleName);
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+
+    private void TitleMouseDown(object? sender, MouseEventArgs e)
+    {
+        if (sender is not Control control || e.Button != MouseButtons.Left) return;
+        control.Capture = false;
+        if (e.Clicks > 1) _window.RequestWindowCommand("toggleMaximize");
+        else
+        {
+            var p = control.PointToScreen(e.Location);
+            // WM_NCLBUTTONDOWN, HTCAPTION. Only the native toolbar can start a move.
+            SendMessage(_window.Handle, 0x00A1, 2, (p.Y << 16) | (p.X & 0xffff));
+        }
     }
 
     private Button Button(string label, string hint, Action action)
@@ -145,6 +189,7 @@ internal sealed class SitePanel : UserControl
     public void SetCompact(bool enabled)
     {
         _external.Visible = !enabled;
+        _back.Visible = _forward.Visible = !enabled;
         _compact.Text = enabled ? "还原窗口" : "小窗置顶";
         if (_web.CoreWebView2 != null)
             _web.ZoomFactor = enabled ? 0.55 : 1;

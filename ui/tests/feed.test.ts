@@ -74,7 +74,7 @@ describe('personalized recommendations', () => {
     expect(result.ratio).toBe(100)
     expect(result.followCount).toBe(0)
     expect(result.items).toHaveLength(20)
-    expect(result.notice).toContain('登录')
+    expect(result.notice).toBe('')
   })
 
   it('deduplicates and reclassifies known creators even when discovery lists them', async () => {
@@ -113,18 +113,20 @@ describe('personalized recommendations', () => {
     expect(result.followCount).toBe(6)
     expect(result.items).toHaveLength(8)
     expect(result.hasMore).toBe(false)
-    expect(result.notice).toContain('较少')
+    expect(result.notice).toBe('')
   })
 
-  it('explains an empty following pool and respects the strict 100% setting', async () => {
+  it('keeps short supply off the homepage and respects the strict 100% setting', async () => {
     const feed = new Feed(async source => ({
       items: source === 'following' ? [] : videos(100, 20),
     }), signedIn)
     const result = await feed.fill()
     expect(result.items).toHaveLength(20)
-    expect(result.notice).toContain('暂无')
+    expect(result.notice).toBe('')
     expect(feed.setRatio(100).items).toEqual([])
-    expect((await feed.fill()).hasMore).toBe(false)
+    const empty = await feed.fill()
+    expect(empty.hasMore).toBe(false)
+    expect(empty.notice).toContain('暂无')
   })
 
   it('retries a failed page on demand without discarding the healthy source', async () => {
@@ -151,7 +153,7 @@ describe('personalized recommendations', () => {
     }, signedIn)
     const result = await feed.fill()
     expect(result.followCount).toBe(20)
-    expect(result.notice).toContain('补充')
+    expect(result.notice).toBe('')
   })
 
   it('also handles synchronous bridge errors and does not expose their contents', async () => {

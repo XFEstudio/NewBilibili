@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUp, Bell, ChevronLeft, ChevronRight, Clapperboard, Clock3, Flame, Heart,
-  History, House, LoaderCircle, LogIn, LogOut, Menu, Moon, PanelLeftClose, Radio,
-  Search, Settings2, Star, Sun, Trophy, UserRound, UsersRound, X, type LucideIcon,
+  History, House, LoaderCircle, LogIn, LogOut, Menu, Minus, Moon, PanelLeftClose, Radio,
+  Search, Settings2, Square, Star, Sun, Trophy, UserRound, UsersRound, X, type LucideIcon,
 } from 'lucide-react'
 import { api } from './bridge'
 import { Avatar } from './Cards'
@@ -17,11 +17,30 @@ import './styles.css'
 
 type PageName = Library | 'home' | 'settings'
 type Route = { page: PageName; query: string }
-const first: Route = {page: 'home', query: ''}
+const first: Route = {page: location.hash === '#settings' ? 'settings' : 'home', query: ''}
 const guest: Profile = { loggedIn: false, name: '', avatar: '', level: 0, mid: 0 }
 const pages: Record<PageName, string> = {...names, home: '首页推荐', settings: '偏好设置'}
 const mainNav: [PageName, LucideIcon][] = [['home', House], ['following', Heart], ['popular', Flame], ['rank', Trophy]]
 const personalNav: [PageName, LucideIcon][] = [['later', Clock3], ['history', History], ['favorites', Star], ['creators', UsersRound]]
+
+function WindowButtons() {
+  const [maximized, setMaximized] = useState(false)
+  useEffect(() => {
+    const sync = () => { void api.isMaximized().then(setMaximized).catch(() => {}) }
+    const off = api.on('windowState', sync)
+    sync()
+    return off
+  }, [])
+  return <div className="window-buttons" role="group" aria-label="窗口控制">
+    <button title="最小化" onClick={() => void api.windowCommand('minimize')}><Minus size={16}/></button>
+    <button title={maximized ? '还原' : '最大化'} onClick={() => void api.windowCommand('toggleMaximize')}>
+      {maximized ? <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor">
+        <path d="M5 5V2.5H13.5V11H11"/><rect x="2.5" y="5" width="8.5" height="8.5" rx=".5"/>
+      </svg> : <Square size={13}/>}
+    </button>
+    <button className="close" title="关闭" onClick={() => void api.windowCommand('close')}><X size={17}/></button>
+  </div>
+}
 
 function App() {
   const [profile, setProfile] = useState<Profile>()
@@ -45,7 +64,7 @@ function App() {
     load()
     return off
   }, [load])
-  if (!profile) return <div className="splash"><img src={logo} alt="NewBilibili"/><LoaderCircle className="spin"/></div>
+  if (!profile) return <div className="splash"><WindowButtons/><img src={logo} alt="NewBilibili"/><LoaderCircle className="spin"/></div>
   return <Desktop key={profile.mid} profile={profile} error={error} retry={load} />
 }
 
@@ -175,7 +194,7 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
         </div>
       </aside>
       <div className="workspace">
-        <header>
+        <header className="titlebar">
           <div className="controls">
             <button className="icon collapse" onClick={() => setCompact(!compact)} title={compact ? '展开侧边栏' : '收起侧边栏'}>
               {compact ? <Menu/> : <PanelLeftClose/>}
@@ -216,6 +235,7 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
                 </div>}
               </div>}
           </div>
+          <WindowButtons/>
         </header>
         {error && <div className="notice session-error">账号状态获取失败，已进入游客模式。{error}<button onClick={retry}>重试</button></div>}
         <main ref={main} onScroll={e => {
