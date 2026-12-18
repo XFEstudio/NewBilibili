@@ -100,6 +100,10 @@ internal sealed class ClientBridge : IDisposable
         var p = request.Params;
         switch (request.Method)
         {
+            case "desktopState":
+                return _window.DesktopState();
+            case "startup" or "closeAction" or "resolveClose" or "shortcut" or "pinTaskbar":
+                return await _window.DesktopCommandAsync(request.Method, p?.Source, p?.Add);
             case "windowState":
                 return _window.WindowState == FormWindowState.Maximized;
             case "routeReady":

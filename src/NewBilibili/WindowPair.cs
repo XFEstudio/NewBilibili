@@ -54,6 +54,8 @@ internal sealed partial class AppWindow
             if (_routesReady) RoutesReady();
         }
         if (_capture != null) return;
+        if (!Visible) Show();
+        if (_tray != null) _tray.Visible = false;
         if (WindowState == FormWindowState.Minimized) RequestRestore();
         Activate();
     }

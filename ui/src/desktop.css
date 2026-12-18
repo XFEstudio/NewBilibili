@@ -1,0 +1,26 @@
+.desktop-dialog {
+  background: var(--bg); color: var(--ink); width: min(422px, calc(100vw - 28px));
+  border: 1px solid var(--line); border-radius: 20px; padding: 26px; box-shadow: var(--shadow);
+}
+.desktop-dialog::backdrop { background: #150c1b70; }
+.desktop-dialog .desktop-dismiss { position: absolute; top: 16px; right: 16px; border-radius: 8px; width: 30px; height: 30px; color: var(--muted); }
+.desktop-dismiss:hover { color: var(--ink); background: var(--hover); }
+.desktop-symbol { width: 44px; height: 44px; border-radius: 14px; color: var(--accent); background: var(--soft); display: grid; place-items: center; }
+.desktop-dialog h2 { margin: 15px 0 8px; font-size: 20px; }
+.desktop-dialog p { margin: 8px 0 0; color: var(--sub); line-height: 1.75; font-size: 14px; }
+.desktop-dialog p[role], .desktop-options p[role] { color: var(--accent); }
+.desktop-dialog .shortcuts { margin-top: 20px; }
+.desktop-dialog .shortcuts button { flex: 1 0 auto; height: 42px; }
+.desktop-dialog label, .desktop-toggle { display: inline-flex; gap: 9px; align-items: center; cursor: pointer; }
+.desktop-toggle { font-weight: 600; font-size: 16px; }
+.desktop-dialog label { margin-top: 18px; font-size: 13px; }
+.desktop-dialog input, .desktop-toggle input { accent-color: var(--primary); width: 16px; height: 16px; margin: 0; cursor: pointer; }
+.desktop-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 24px; }
+.desktop-actions button { min-width: 94px; }
+.desktop-options h2 { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 19px; }
+@media (height < 440px) {
+  .desktop-symbol { display: none; }
+  .desktop-dialog { padding: 16px 20px; }
+  .desktop-dialog h2 { margin-top: 0; font-size: 17px; }
+  .desktop-dialog label, .desktop-actions { margin-top: 12px; }
+}

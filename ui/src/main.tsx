@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { DesktopDialogs } from './DesktopOptions'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUp, Bell, ChevronLeft, ChevronRight, Clapperboard, Clock3, Flame, Heart,
@@ -321,4 +322,4 @@ function Desktop({profile, error, retry, navigation}: {
   </SessionContext.Provider>
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<><App />{!playerWindow && <DesktopDialogs/>}</>)

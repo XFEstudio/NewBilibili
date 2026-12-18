@@ -127,7 +127,13 @@
 .deck time span { color: #ffffffbe; }
 .deck-space { flex: 1; }
 .sound { display: flex; align-items: center; margin-right: 6px; }
-.deck input[type=range] { width: 66px; margin: 0; --track: #ffffff54; }
+.volume-number { display: flex; align-items: center; font: 600 13px 'Segoe UI'; font-variant-numeric: tabular-nums;
+  height: 26px; padding: 0 5px; margin-left: 6px; gap: 1px; cursor: text; border-radius: 6px; }
+.volume-number:is(:hover,:focus-within) { background: #a2869938; }
+.volume-number:focus-within { outline: 1px solid #ff83b0; }
+.volume-number input { width: 3.2ch; outline: none; text-align: right; user-select: text; }
+.volume-number input::-webkit-inner-spin-button, .volume-number input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.deck input[type=range] { width: 80px; margin: 0; --track: #ffffff54; }
 .deck input[type=range]::-webkit-slider-runnable-track { height: 4px; }
 .deck input[type=range]::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -4px; background: white; border: 0; }
 .deck .seekbar { position: absolute; inset: auto 20px 41px; }
@@ -160,13 +166,17 @@
 .desktop:has(.mini) main { padding: 0; overflow: hidden; container-type: normal; }
 .desktop:has(.mini) .watch-page { margin: 0; }
 .desktop:has(.mini) .toast { z-index: 125; }
-@container (width < 620px) {
-  .deck { gap: 2px; padding-inline: 8px; }
-  .deck .sound input, .deck .loop { display: none; }
+@container (width < 735px) {
+  .deck .sound input[type=range] { width: 52px; }
+  .deck { padding-inline: 8px; gap: 2px; }
+}
+@container (width < 650px) {
+  .deck .volume-number { margin-left: 0; }
+  .deck .sound input[type=range], .deck .loop { display: none; }
   .deck > button, .deck .sound button { min-width: 28px; }
   .deck time { font-size: 12px; }
 }
-@container (width < 490px) {
+@container (width < 520px) {
   .deck time span { display: none; }
   .player-options > button { padding: 0 4px; }
 }

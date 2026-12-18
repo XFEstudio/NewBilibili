@@ -122,6 +122,7 @@ export function roomPlayer(host: HTMLElement, urls: string[], fail: (message: st
     return abort
   }
   return {
+    get video() { return current },
     switchTo,
     poster: (url: string) => { current.poster = url },
     dispose() { cancel?.(); release(); current.remove() },

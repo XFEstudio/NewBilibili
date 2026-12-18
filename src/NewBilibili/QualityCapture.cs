@@ -40,7 +40,7 @@ internal static class QualityCapture
             elapsedMs:Math.round(now-run.start), time:video.currentTime, drift, same,
             width:video.videoWidth, height:video.videoHeight, selected:probe.selected(), label:probe.current(),
             step:run.step, target:target.id, targetSize:[target.width,target.height],
-            audioBytes:video.webkitAudioDecodedByteCount, videoBytes:video.webkitVideoDecodedByteCount,
+            leveler:video.dataset.leveling, volume:video.volume, audioBytes:video.webkitAudioDecodedByteCount, videoBytes:video.webkitVideoDecodedByteCount,
             frames:q.totalVideoFrames, dropped:q.droppedVideoFrames, events:run.events,
             notice:document.querySelector('.toast')?.textContent,
             paused:video.paused, ready:video.readyState, loading:!!document.querySelector('.center-play.loading')

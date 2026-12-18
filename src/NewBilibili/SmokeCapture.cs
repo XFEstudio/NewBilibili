@@ -57,6 +57,7 @@ internal static class SmokeCapture
                 screen: box('video'), controls: box('.deck'), composer: box('.dm-bar'),
                 overflow: document.documentElement.scrollWidth > innerWidth,
                 ready: v?.readyState, playing: !!v && !v.paused, time: v?.currentTime ?? 0,
+                leveler: v?.dataset.leveling, volume: v?.volume, display: document.querySelector('.volume-number input')?.value,
                 rate: v?.playbackRate, duration: v?.duration,
                 frames: q?.totalVideoFrames ?? 0, dropped: q?.droppedVideoFrames,
                 audioBytes: v?.webkitAudioDecodedByteCount, videoBytes: v?.webkitVideoDecodedByteCount,

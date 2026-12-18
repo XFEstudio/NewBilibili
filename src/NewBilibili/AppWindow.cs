@@ -224,6 +224,7 @@ internal sealed partial class AppWindow : Form
             if (_main._player == this) _main._player = null;
         }
         else _player?.Close();
+        DisposeTray();
         _bridge?.Dispose();
         _closing.Dispose();
         base.OnFormClosed(e);

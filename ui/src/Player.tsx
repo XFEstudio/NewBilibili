@@ -1,6 +1,6 @@
-import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { createRef, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Check, ChevronDown, Expand, LoaderCircle, Maximize, Minimize, Pause, PictureInPicture2, Play,
-  RefreshCw, Repeat1, Shrink, SkipForward, Volume2, VolumeX, X } from 'lucide-react'
+  RefreshCw, Repeat1, Shrink, SkipForward, X } from 'lucide-react'
 import { flushSync } from 'react-dom'
 import { activateMp4, prepareMp4, releaseMp4 } from './mp4Switch'
 import { api, request } from './bridge'
@@ -11,6 +11,7 @@ import { EndScreen } from './EndScreen'
 import type { Video } from './types'
 import { rightArrow } from './rightArrow'
 import { duration } from './utils'
+import { VolumeControl, useVolume } from './Volume'
 import './player.css'
 
 export type Part = {aid: number; cid: number; bvid: string; part: number; epId: number; title: string; duration: number}
@@ -97,8 +98,10 @@ function useProgress(player: RefObject<HTMLVideoElement | null>, part: Part) {
 }
 
 export function Player({part, start, title, poster, next, related, autoNext}: PlayerProps) {
-  const first = useRef<HTMLVideoElement>(null)
-  const second = useRef<HTMLVideoElement>(null)
+  const [source, setSource] = useState<'dash' | 'mp4' | 'native'>('dash')
+  // A cross-origin response without CORS needs a fresh, unconnected element.
+  const native = source === 'native'
+  const [first, second] = useMemo(() => [createRef<HTMLVideoElement>(), createRef<HTMLVideoElement>()], [native])
   const [slot, setSlot] = useState(0)
   const player = slot === 0 ? first : second
   const root = useRef<HTMLDivElement>(null)
@@ -107,15 +110,13 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
   const dm = useDanmaku(player, part.aid, part.cid)
   const {notify, profile, login} = useSession()
   const key = useProgress(player, part)
-  const [source, setSource] = useState<'dash' | 'mp4'>('dash')
   const chooseQuality = useRef<((id: number) => void) | null>(null)
   const [current, setCurrent] = useState('')
   const [selected, setSelected] = useState(0)
   const [compatibility, setCompatibility] = useState(false)
   const [options, setOptions] = useState<Quality[]>([])
   const [speed, setSpeed] = useState(() => Number(localStorage.getItem('speed')) || 1)
-  const [volume, setVolume] = useState(() => clamp(Number(localStorage.getItem('volume') ?? .75), 1))
-  const [muted, setMuted] = useState(false)
+  const audio = useVolume(player)
   const [loop, setLoop] = useState(false)
   const [full, setFull] = useState(false)
   const [mini, setMini] = useState(false)
@@ -169,7 +170,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
   }, [selected, current, options])
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]') ||
-      e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && !e.target.closest('.deck'))) return
+      e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && !e.target.closest('.seekbar'))) return
     const v = player.current!
     switch (e.key.toLowerCase()) {
       case ' ': case 'k': toggle(); break
@@ -178,8 +179,8 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
         break
       case 'arrowright': right.current?.down(e.repeat); break
       case 'arrowdown': case 'arrowup':
-        setMuted(false); setVolume(n => clamp(n + (e.key === 'ArrowUp' ? .05 : -.05), 1)); break
-      case 'm': setMuted(!muted); break
+        audio.adjust(e.key === 'ArrowUp' ? 5 : -5); break
+      case 'm': audio.toggle(); break
       case 'd': dm.toggle(); break
       case 'f': case 'f11': fullscreen(); break
       case 'escape':
@@ -235,11 +236,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
     right.current?.cancel()
     v.defaultPlaybackRate = v.playbackRate = speed
     localStorage.setItem('speed', String(speed))
-  }, [speed])
-  useEffect(() => {
-    player.current!.volume = volume
-    localStorage.setItem('volume', String(volume))
-  }, [volume])
+  }, [speed, native])
 
   useEffect(() => {
     // The source session survives quality changes. Only navigation, a retry or
@@ -257,7 +254,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
         if (!disposed && !v.ended && !v.error && (v.readyState < 2 || !v.paused) && v.currentTime === last) fail()
       }, 14000)
     }
-    let direct = source === 'mp4'
+    let direct = source !== 'dash'
     if (!active.current) {
       const saved = Number(localStorage.getItem(key))
       if (!position.current && saved > 5 && saved < part.duration - 5) position.current = saved
@@ -271,6 +268,11 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
       clearTimeout(check)
       if (!direct) { setSource('mp4'); return }
       if (mp4.length) { remember(); v.src = mp4.shift()!; armTimeout(); return }
+      if (!native && v.error && v.error.code === v.error.MEDIA_ERR_SRC_NOT_SUPPORTED) {
+        setSource('native')
+        notify('当前线路无法处理音频，已尝试原声播放')
+        return
+      }
       setWaiting(false)
       setError('播放线路连接失败，请检查网络或重试。')
     }
@@ -419,9 +421,9 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
       <button title="关闭窗口" onClick={() => void api.windowCommand('close')}><X size={16}/></button></div>}
     <div className="screen">
       {(compatibility ? [slot, 1 - slot] : [slot]).map(index => index !== slot ?
-        <video key={index} className="standby" aria-hidden muted playsInline preload="none"
+        <video key={native ? 'native' + index : index} crossOrigin={native ? undefined : 'anonymous'} className="standby" aria-hidden muted playsInline preload="none"
           ref={index === 0 ? first : second}/> :
-        <video key={index} ref={player} poster={poster} muted={muted} loop={loop} playsInline preload="auto"
+        <video key={native ? 'native' + index : index} crossOrigin={native ? undefined : 'anonymous'} ref={player} poster={poster} muted={audio.muted} loop={loop} playsInline preload="auto"
         onClick={toggle} onDoubleClick={fullscreen}
         onSeeking={() => setEnded(false)} onEmptied={() => setEnded(false)}
         onPlay={() => { setEnded(false); setPlaying(true) }} onPause={() => { setPlaying(false); setWaiting(false) }}
@@ -449,12 +451,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
         {next && <button title="下一个" onClick={next}><SkipForward/></button>}
         <Timeline player={player}/>
         <div className="deck-space"/>
-        <div className="sound">
-          <button title="静音 (M)" onClick={() => { if (!volume) setVolume(.5); setMuted(!muted && !!volume) }}>
-            {volume && !muted ? <Volume2/> : <VolumeX/>}</button>
-          <input aria-label="音量" type="range" value={muted ? 0 : volume} min={0} max={1} step={.01}
-            style={slider(muted ? 0 : volume)} onChange={e => { setMuted(false); setVolume(+e.target.value) }}/>
-        </div>
+        <VolumeControl audio={audio}/>
         <button title="单集循环" className={'loop' + (loop ? ' on' : '')} aria-pressed={loop} onClick={() => setLoop(!loop)}><Repeat1/></button>
         <div className="player-options">
           <button className="resolution" title="清晰度" onClick={() => setMenu(menu === 'quality' ? '' : 'quality')}>

@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react'
 import { AppWindow, Check, PanelsTopLeft, RotateCcw, UsersRound, X } from 'lucide-react'
+import { DesktopOptions, LevelingOption } from './DesktopOptions'
 import { DEFAULT_RATIO } from './feed'
 import type { Prefs } from './utils'
 
@@ -44,6 +45,8 @@ export function Settings({prefs, save, separate = false, setSeparate}: Props & W
           <PanelsTopLeft size={17}/>独立窗口</button>
       </div>
     </section>
+    <LevelingOption/>
+    <DesktopOptions/>
     <section>
       <h2>屏蔽关键词</h2>
       <p>首页会自动过滤标记为广告、推广的卡片。你还可以按视频标题和 UP 主昵称过滤内容。</p>
@@ -73,6 +76,6 @@ export function Settings({prefs, save, separate = false, setSeparate}: Props & W
       <h2>已隐藏 {prefs.hiddenIds.length} 个视频</h2>
       <button className="text-btn" disabled={!prefs.hiddenIds.length} onClick={() => save({hiddenIds: []})}>全部恢复</button>
     </section>
-    <p>NewBilibili 0.3.1 · 非官方桌面客户端</p>
+    <p>NewBilibili 0.4.0 · 非官方桌面客户端</p>
   </div>
 }

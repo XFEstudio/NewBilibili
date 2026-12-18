@@ -6,6 +6,7 @@ import { api, request } from './bridge'
 import { Avatar, Cards } from './Cards'
 import { useSession } from './context'
 import { cachedUploads } from './exploreHistory'
+import { LiveVolume } from './Volume'
 import { roomPlayer } from './exploreLive'
 import { PageTrail } from './pagination'
 import type { Creator, Page, Video } from './types'
@@ -234,6 +235,7 @@ function Room({id}: {id: number}) {
   const stream = useResource<Stream>({source: 'room', id, query: ''})
   const [error, setError] = useState('')
   const host = useRef<HTMLDivElement>(null)
+  const [media, setMedia] = useState<HTMLVideoElement>()
   const player = useRef<ReturnType<typeof roomPlayer> | null>(null)
   const data = active ?? stream.data
   useLayoutEffect(() => {
@@ -242,6 +244,7 @@ function Room({id}: {id: number}) {
     setTarget('')
     if (!host.current || !stream.data) return
     const session = player.current = roomPlayer(host.current, stream.data.urls, setError)
+    setMedia(session.video)
     return () => { session.dispose(); player.current = null }
   }, [stream.data])
   useEffect(() => {
@@ -260,6 +263,7 @@ function Room({id}: {id: number}) {
       if (canceled) return
       if (next.current !== Number(target) || !next.urls.length) return reject()
       cancel = session.switchTo(next.urls, () => {
+        setMedia(session.video)
         setActive(next)
         setTarget('')
         setError('')
@@ -278,6 +282,7 @@ function Room({id}: {id: number}) {
         <span><Radio size={17}/>直播中</span>
         <span className="truncate">{about.data?.area} · 房间号 {id}</span>
         {data.mid > 0 && <button className="text-btn" onClick={() => open(spaceUrl(data.mid))}>主播空间<ChevronRight size={14}/></button>}
+        {media && <LiveVolume video={media}/>}
         {target && <LoaderCircle size={15} className="spin" aria-label="正在切换画质"/>}
         <Tabs tabs={data.qualities.map(q => [String(q.id), q.label])} value={String(data.current)}
           change={next => setTarget(Number(next) === data.current ? '' : next)}/>
