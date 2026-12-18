@@ -148,6 +148,11 @@
   padding: 5px; border-radius: 11px; width: max-content; min-width: 99px; background: #19151df5; box-shadow: 0 5px 20px #0003; }
 .player-menu button { width: 100%; display: flex; justify-content: space-between; padding: 0 11px; border-radius: 7px; font-size: 13px; height: 32px; }
 .player-menu button:hover { background: #ffffff18; }
+.quality-menu { min-width: 175px; }
+.quality-menu button { height: 35px; padding-inline: 12px; gap: 18px; font-size: 14px; }
+.quality-menu button.on { color: #ff78aa; }
+.quality-tag { border-radius: 6px; padding: 2px 6px; background: #ffffff1f; color: #efebef; font-size: 12px; line-height: 16px; }
+.quality-tag.quality-vip { background: #e3407e; color: white; font-weight: 600; }
 .quality-menu button:last-child { border-top: 1px solid #fff2; color: #ccc; }
 .cinema.idle .deck:not(:hover,:focus-visible,:has(:focus-visible)) { opacity: 0; pointer-events: none; }
 .cinema.idle video { cursor: none; }

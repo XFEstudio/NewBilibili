@@ -82,6 +82,37 @@ internal static class QualityCapture
             if (passed || sample.TryGetProperty("failure", out _)) break;
         }
         await File.WriteAllTextAsync(Path.ChangeExtension(path, ".json"), JsonSerializer.Serialize(samples), ct);
+        if (passed)
+        {
+            await web.ExecuteScriptAsync("window.__newbilibiliQualityProbe?.showMenu?.()");
+            const string menu = """
+                (() => {
+                  const panel = document.querySelector('.quality-menu');
+                  if (!panel) return null;
+                  const rect = panel.getBoundingClientRect();
+                  return {
+                    bounds: [rect.x,rect.y,rect.width,rect.height], scale: devicePixelRatio,
+                    scrollable: panel.scrollHeight > panel.clientHeight,
+                    rows: Array.from(panel.querySelectorAll('button'), button => {
+                      const box = button.getBoundingClientRect();
+                      const tag = button.querySelector('span')?.getBoundingClientRect();
+                      const hit = document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+                      return {id:button.dataset.quality, text:button.innerText, badge:button.querySelector('span')?.innerText,
+                        visible:button.contains(hit), fits:button.scrollWidth<=button.clientWidth &&
+                          (!tag || (tag.top>=box.top && tag.bottom<=box.bottom && tag.right<=box.right))};
+                    })
+                  };
+                })()
+                """;
+            for (int i = 0; i < 20; i++)
+            {
+                await Task.Delay(220, ct);
+                var result = await web.ExecuteScriptAsync(menu);
+                if (result == "null") continue;
+                await File.WriteAllTextAsync(Path.ChangeExtension(path, ".menu.json"), result, ct);
+                break;
+            }
+        }
         await using var image = File.Create(path);
         await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
         return passed;

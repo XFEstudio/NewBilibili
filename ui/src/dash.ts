@@ -4,7 +4,8 @@ export type Track = {
   id: number; label: string; urls: string[]; codecs: string; width: number; height: number
   bandwidth: number; init: string; index: string
 }
-export type Quality = {id: number; label: string}
+export type Quality = {id: number; label: string; needVip?: boolean; needLogin?: boolean; dashOnly?: boolean}
+export type Choice = Quality & {width?: number; height?: number; access?: 'vip' | 'login' | 'decoder' | 'check' | 'dash'}
 export type Streams = {
   video: Track[]; audio: Track[]; duration: number
   mp4: string[]; quality: number; label: string; qualities: Quality[]
@@ -57,10 +58,47 @@ export function selectTrack(rows: Track[], quality: number, bandwidth: number) {
 }
 
 const mime = (video: boolean, track: Track) => (video ? 'video' : 'audio') + '/mp4; codecs="' + track.codecs + '"'
-export function playable(rows: Track[], video: boolean) {
+const family = (track: Track) => track.codecs.split('.')[0]
+const preference = (track: Track) => ['avc1', 'av01', 'hvc1', 'hev1'].indexOf(family(track))
+
+function supported(rows: Track[], video: boolean) {
   if (!window.MediaSource) return []
   return rows.filter(row => row.urls.length && MediaSource.isTypeSupported(mime(video, row)))
     .sort((a, b) => b.bandwidth - a.bandwidth)
+}
+
+export function playable(rows: Track[], video: boolean) {
+  const available = supported(rows, video)
+  if (!video) return available
+  // Keep AVC where supported to minimize decoder changes. A tier can be
+  // present exclusively in AV1 or HEVC, or use a different supported profile.
+  const best = new Map<number, Track>()
+  for (const row of available) {
+    const previous = best.get(row.id)
+    if (!previous || preference(row) < preference(previous)) best.set(row.id, row)
+  }
+  return [...best.values()].sort((a,b) => b.id - a.id)
+}
+
+export function qualityChoices(data: Streams, playableRows: Track[], loggedIn: boolean): Choice[] {
+  const catalog = new Map<number, Quality>()
+  for (const item of [...(data.qualities ?? []), ...data.video]) {
+    if (item.id > 0 && !catalog.has(item.id)) catalog.set(item.id, item)
+  }
+  if (data.mp4.length && data.quality && !catalog.has(data.quality))
+    catalog.set(data.quality, {id:data.quality, label:data.label})
+  return [...catalog.values()].sort((a,b) => b.id - a.id).map(item => {
+    const {id, label, needVip, needLogin} = item
+    const track = playableRows.find(row => row.id === id)
+    if (track) return {id, label, width: track.width, height: track.height}
+    if (data.mp4.length && id === data.quality) return {id, label}
+    if (data.video.some(row => row.id === id)) return {id, label, access:'decoder'}
+    if (needVip) return {id, label, access:'vip'}
+    if (!loggedIn && (needLogin || (!data.mp4.length && id >= 64))) return {id, label, access:'login'}
+    if (item.dashOnly) return {id, label, access:'dash'}
+    if (data.mp4.length) return {id, label}
+    return {id, label, access:'check'}
+  })
 }
 
 async function chunk(row: Track, span: Span, signal: AbortSignal) {
@@ -128,6 +166,14 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
   const media = new MediaSource()
   const url = URL.createObjectURL(media)
   const rows = playable(data.video, true)
+  const variants = supported(data.video, true).sort((a,b) => preference(a) - preference(b))
+  function codecsFor(preferred: Track) {
+    return [preferred, ...variants.filter(r => r.id === preferred.id && r.codecs !== preferred.codecs)]
+  }
+  function preferWorkingTrack(row: Track) {
+    const index = rows.findIndex(item => item.id === row.id)
+    if (index >= 0) rows[index] = row
+  }
   const sounds = playable(data.audio, false)
   const audio = sounds[0]
   const first = selectTrack(rows, quality, 4_500_000)
@@ -164,6 +210,9 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
   function createBuffer(initial: Track, picture: boolean) {
     const buffer = media.addSourceBuffer(mime(picture, initial))
     let row = initial
+    function setDecoder(next: Track) {
+      if (family(next) !== family(row)) buffer.changeType(mime(picture, next))
+    }
     let ready = false, busy = false, seek = true, next = 0
     let transfer: AbortController | undefined
     let speed = 0, sinceSwitch = 0, rerun = false
@@ -184,10 +233,14 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
       // A single invalid CDN link for an AAC track shouldn't force the entire
       // video to change format. Try alternative tracks before the MP4 fallback.
       let source
-      for (const candidate of ready || (picture && quality) ? [row] : picture ?
-        [initial, ...rows.filter(other => other !== initial && other.bandwidth <= initial.bandwidth)] : sounds) {
+      // Try another encoding of the same tier before reducing resolution.
+      const candidates = ready ? [row] : !picture ? sounds : quality ? codecsFor(row) :
+        [initial, ...rows.filter(other => other.id < initial.id)].flatMap(codecsFor)
+      for (const candidate of candidates) {
         try {
-          source = await get(candidate)
+          const index = await get(candidate)
+          setDecoder(candidate)
+          source = index
           row = candidate
           break
         } catch { signal.throwIfAborted() }
@@ -198,7 +251,10 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
         const header = source.init
         await updated(buffer, () => buffer.appendBuffer(header))
         ready = true
-        if (picture) mark(0, row)
+        if (picture) {
+          preferWorkingTrack(row)
+          mark(0, row)
+        }
       }
       while (!signal.aborted) {
         const time = video.currentTime || (!video.readyState && !video.seeking ? start : 0)
@@ -211,7 +267,7 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
         }
         if (picture && requested !== undefined) {
           const id = requested
-          const choice = id ? rows.find(r => r.id === id) :
+          let choice = id ? rows.find(r => r.id === id) :
             speed ? selectTrack(rows, 0, speed * .65 / video.playbackRate) : row
           if (!choice) { requested = undefined; onRejected(quality, id); continue }
           const end = bufferedEnd(buffer, time)
@@ -232,24 +288,28 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
             const budget = Math.max(500, (limit - time) / video.playbackRate * 1000 - 1400)
             const deadline = AbortSignal.timeout(video.paused ? 12000 : Math.min(12000, Math.floor(budget)))
             const read = AbortSignal.any([signal, transfer.signal, deadline])
-            let alt, index, bytes
-            try {
-              alt = await get(choice, read)
-              read.throwIfAborted()
-              index = switchPoint(source.segments, alt.segments, video.currentTime + lead, limit)
-              if (index < 0) {
-                // No future keyframe left in this video. Keep the choice for replay.
-                if (next >= source.segments.length) {
-                  quality = id
-                  requested = undefined
-                  continue
-                }
-              } else {
-                bytes = await chunk(choice, alt.segments[index], read)
+            let prepared
+            for (const candidate of codecsFor(choice)) {
+              try {
+                const alt = await get(candidate, read)
                 read.throwIfAborted()
-              }
-            } catch {
+                const index = switchPoint(source.segments, alt.segments, video.currentTime + lead, limit)
+                const bytes = index < 0 ? undefined : await chunk(candidate, alt.segments[index], read)
+                read.throwIfAborted()
+                prepared = {alt, index, bytes}
+                choice = candidate
+                break
+              } catch { if (read.aborted) break }
+            }
+            if (!prepared) {
               if (!signal.aborted && !transfer.signal.aborted) { requested = undefined; onRejected(quality, id) }
+              continue
+            }
+            const {alt, index, bytes} = prepared
+            if (index < 0 && next >= source.segments.length) {
+              // No future keyframe left in this video. Keep the choice for replay.
+              quality = id
+              requested = undefined
               continue
             }
             if (bytes && index >= 0) {
@@ -257,6 +317,9 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
               // If the playhead caught up during download, try the next keyframe.
               if (video.currentTime + (video.paused ? .01 : .25 * video.playbackRate) >= anchor) continue
               requested = undefined
+              // Try the codec change before touching already buffered frames.
+              try { setDecoder(choice) }
+              catch { onRejected(quality, id); continue }
               // Nothing is evicted until the replacement is ready. Keep the current GOP
               // and the full audio buffer. This producer owns all video buffer mutations.
               const ranges = buffer.buffered
@@ -267,6 +330,7 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
               await updated(buffer, () => buffer.appendBuffer(bytes))
               source = alt
               row = choice
+              preferWorkingTrack(row)
               quality = id
               next = index + 1
               sinceSwitch = 0
@@ -287,9 +351,10 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
           continue
         }
         if (picture && requested === undefined && !quality && sinceSwitch >= 3 && speed) {
-          const choice = selectTrack(rows, 0, speed * 0.65 / video.playbackRate)
-          // Only switch aligned AVC representations at segment boundaries.
-          if (choice !== row && row.codecs.startsWith('avc') && choice.codecs.startsWith('avc')
+          // Keep a steady codec during automatic adaptation. Manual choices
+          // can also change the decoder via SourceBuffer.changeType.
+          const choice = selectTrack(rows.filter(r => family(r) === family(row)), 0, speed * 0.65 / video.playbackRate)
+          if (choice && choice !== row
             && (choice.bandwidth < row.bandwidth || ahead > 8)) {
             const alt = await get(choice).catch(() => null)
             const anchor = source.segments[next].time
@@ -345,9 +410,14 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
     select(id: number, refreshed?: Track) {
       if (signal.aborted || (requested ?? quality) === id) return
       const i = rows.findIndex(r => r.id === id)
-      if (refreshed && refreshed.id === id && i >= 0) {
-        cache.delete(rows[i])
-        rows[i] = refreshed
+      if (refreshed && refreshed.id === id) {
+        if (i >= 0) {
+          cache.delete(rows[i])
+          rows[i] = refreshed
+        } else {
+          rows.push(refreshed)
+          rows.sort((a,b) => b.id - a.id)
+        }
       }
       requested = id
       interrupt?.()

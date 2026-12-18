@@ -6,7 +6,7 @@ import { activateMp4, prepareMp4, releaseMp4 } from './mp4Switch'
 import { api, request } from './bridge'
 import { useSession } from './context'
 import { DanmakuBar, DanmakuOverlay, useDanmaku } from './Danmaku'
-import { attachDash, playable, type Quality, type Streams } from './dash'
+import { attachDash, playable, qualityChoices, type Choice, type Streams } from './dash'
 import { EndScreen } from './EndScreen'
 import type { Video } from './types'
 import { rightArrow } from './rightArrow'
@@ -114,7 +114,9 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
   const [current, setCurrent] = useState('')
   const [selected, setSelected] = useState(0)
   const [compatibility, setCompatibility] = useState(false)
-  const [options, setOptions] = useState<Quality[]>([])
+  const [options, setOptions] = useState<Choice[]>([])
+  const dashMenu = useRef<{cid: number; rows: Choice[]} | null>(null)
+  const [checking, setChecking] = useState(0)
   const [speed, setSpeed] = useState(() => Number(localStorage.getItem('speed')) || 1)
   const audio = useVolume(player)
   const [loop, setLoop] = useState(false)
@@ -156,18 +158,22 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
   }
   function choose(id: number) {
     setMenu('')
-    if (id !== selected) chooseQuality.current?.(id)
+    const access = options.find(row => row.id === id)?.access
+    if (access === 'decoder') return notify('当前设备无法解码此档画质，已保留原画质')
+    if (!profile.loggedIn && (access === 'login' || access === 'vip')) return login()
+    if (access === 'dash') return notify('请先切换到自动线路，再选择此档画质')
+    if (id !== selected || checking) chooseQuality.current?.(id)
   }
   useEffect(() => {
     // Only the off-screen --smoke-quality WebView supplies this local test object.
     const probe = (window as Window & {__newbilibiliQualityProbe?: Record<string, unknown>}).__newbilibiliQualityProbe
     if (!probe) return
     Object.assign(probe, {choose, selected: () => selected, current: () => current,
-      list: () => options})
+      list: () => options.filter(row => row.width && row.height), showMenu: () => setMenu('quality')})
     return () => {
-      for (const name of ['choose','selected','current','list']) delete probe[name]
+      for (const name of ['choose','selected','current','list','showMenu']) delete probe[name]
     }
-  }, [selected, current, options])
+  }, [selected, current, options, checking])
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]') ||
       e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && !e.target.closest('.seekbar'))) return
@@ -309,7 +315,16 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
       let actual = data.quality
       setCurrent(data.label)
       setSelected(id)
-      setOptions(data.qualities.length ? data.qualities : [{id: data.quality, label: data.label}])
+      const choices = qualityChoices(data, [], profile.loggedIn)
+      // HTML5 MP4 often advertises only two tiers. Retain the DASH catalog
+      // when a user changes routes or a CDN error triggered a fallback.
+      if (dashMenu.current?.cid === part.cid) {
+        for (const row of dashMenu.current.rows) {
+          if (!choices.some(item => item.id === row.id))
+            choices.push({...row, access: row.access ?? 'dash'})
+        }
+      }
+      setOptions(choices.sort((a,b) => b.id - a.id))
       chooseQuality.current = async choice => {
         switching?.abort()
         const {signal} = switching = new AbortController()
@@ -355,6 +370,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
     setError('')
     setWaiting(true)
     setOptions([])
+    setChecking(0)
     bind(v)
     void streams(quality, direct)
       .then(data => {
@@ -369,8 +385,10 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
           v.src = mp4.shift()!
         } else {
           const rows = playable(data.video, true)
+          const choices = qualityChoices(data, rows, profile.loggedIn)
+          dashMenu.current = {cid: part.cid, rows: choices}
           if (!rows.length) { fail(); return }
-          setOptions(rows.map(({id, label, width, height}) => ({id, label, width, height})))
+          setOptions(choices)
           const chosen = rows.some(row => row.id === quality) ? quality : 0
           setSelected(chosen)
           if (quality && !chosen) notify('当前视频没有所选画质，已自动选择')
@@ -394,9 +412,34 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
             saveSelection(previous)
             notify('新画质暂不可用，已保留原来的播放线路')
           })
-          chooseQuality.current = id => {
-            selection++
+          chooseQuality.current = async id => {
+            const version = ++selection
             retried = false
+            setChecking(0)
+            if (id && !rows.some(row => row.id === id)) {
+              // The advertised list can be larger than the initial manifest.
+              // Recheck the requested tier without touching the live buffers.
+              setChecking(id)
+              const fresh = await streams(id, false).catch(() => null)
+              if (disposed || version !== selection) return
+              setChecking(0)
+              const replacement = fresh && playable(fresh.video, true).find(row => row.id === id)
+              if (!replacement) {
+                const member = choices.find(row => row.id === id)?.access === 'vip'
+                const message = !fresh ? '暂时无法确认画质，请稍后重试' :
+                  fresh.video.some(row => row.id === id) ? '当前设备无法解码此档画质' :
+                  member ? '当前账号未获得此档大会员画质的播放权限' : '当前账号或线路暂未提供此档画质'
+                notify(message + '，已保留原画质')
+                return
+              }
+              rows.push(replacement)
+              const updated = qualityChoices(data, rows, profile.loggedIn)
+              dashMenu.current = {cid: part.cid, rows: updated}
+              setOptions(updated)
+              saveSelection(id)
+              dash?.select(id, replacement)
+              return
+            }
             saveSelection(id)
             dash?.select(id)
           }
@@ -455,11 +498,21 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
         <button title="单集循环" className={'loop' + (loop ? ' on' : '')} aria-pressed={loop} onClick={() => setLoop(!loop)}><Repeat1/></button>
         <div className="player-options">
           <button className="resolution" title="清晰度" onClick={() => setMenu(menu === 'quality' ? '' : 'quality')}>
-            {current || '清晰度'}<ChevronDown size={13}/></button>
+            {current || '清晰度'}{checking ? <LoaderCircle className="spin" size={13}/> : <ChevronDown size={13}/>}</button>
           {menu === 'quality' && <div className="player-menu quality-menu">
-            {[{id: 0, label: '自动'}, ...options].map(row =>
-              <button key={row.id} onClick={() => choose(row.id)} className={selected === row.id ? 'on' : ''}>
-                {row.label}{selected === row.id && <Check size={14}/>}</button>)}
+            {options.map(row => {
+              const badge = row.access === 'vip' ? '大会员' : row.access === 'login' ? '登录' :
+                row.access === 'decoder' ? '设备不支持' : row.access === 'dash' ? '自动线路' : ''
+              return <button key={row.id} onClick={() => choose(row.id)} aria-pressed={selected === row.id}
+                data-quality={row.id} className={selected === row.id ? 'on' : ''}>
+                {row.label}
+                {checking === row.id ? <LoaderCircle className="spin" size={14}/> :
+                  badge ? <span className={'quality-tag quality-' + row.access}>{badge}</span> :
+                  selected === row.id && <Check size={14}/>}
+              </button>
+            })}
+            <button onClick={() => choose(0)} aria-pressed={!selected} className={!selected ? 'on' : ''}>
+              自动{!selected && <Check size={14}/>}</button>
             <button onClick={() => { setMenu(''); if (compatibility && source === 'dash') setRetry(n => n + 1); else setSource(compatibility ? 'dash' : 'mp4') }}>
               {compatibility ? '切换自动线路' : '切换兼容线路'}</button>
           </div>}

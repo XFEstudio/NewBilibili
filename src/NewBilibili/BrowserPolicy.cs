@@ -1,4 +1,5 @@
 using Microsoft.Web.WebView2.Core;
+using NewBilibili.Core.Api;
 
 namespace NewBilibili;
 
@@ -32,15 +33,12 @@ internal static class BrowserPolicy
 
         // Keep range requests and video data in the browser's media pipeline.
         // No API cookies or response bodies travel through the UI message bridge.
-        foreach (var suffix in new[] { "bilivideo.com", "bilivideo.cn" })
+        foreach (var suffix in new[] { "bilivideo.com", "bilivideo.cn", "mcdn.bilivideo.cn:8082" })
             web.AddWebResourceRequestedFilter("https://*." + suffix + "/*",
                 CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         web.WebResourceRequested += (_, e) =>
         {
-            if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) ||
-                uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length > 0 ||
-                !(uri.IdnHost.EndsWith(".bilivideo.com", StringComparison.Ordinal) ||
-                  uri.IdnHost.EndsWith(".bilivideo.cn", StringComparison.Ordinal))) return;
+            if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) || !PlaybackApi.IsMediaOrigin(uri)) return;
             e.Request.Headers.SetHeader("Referer", uri.AbsolutePath.StartsWith("/live-bvc/", StringComparison.Ordinal)
                 ? "https://live.bilibili.com/" : "https://www.bilibili.com/");
         };

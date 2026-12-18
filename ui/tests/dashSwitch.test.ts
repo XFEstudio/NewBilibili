@@ -1,5 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest'
-import {attachDash, switchPoint, type Track} from '../src/dash'
+import {attachDash, playable, qualityChoices, switchPoint, type Track} from '../src/dash'
 
 const track = (id: number): Track => ({
   id, label: String(id), urls:['https://example.invalid/' + id],
@@ -30,6 +30,7 @@ class BufferStub {
   end = 0
   onupdateend = () => {}
   log: string[] = []
+  changeType(mime: string) { this.log.push(mime) }
   get buffered() { return {length:this.end ? 1 : 0, start:() => 0, end:() => this.end} }
   appendBuffer(bytes: ArrayBuffer) {
     const [id, sample] = new Uint8Array(bytes)
@@ -44,7 +45,7 @@ class BufferStub {
   }
 }
 
-async function fixture() {
+async function fixture(variants: Track[] = []) {
   const video = Object.assign(new EventTarget(), {src:'', currentTime:1.8, paused:false, playbackRate:1.25,readyState:4})
   const picture = new BufferStub(), audio = new BufferStub()
   class Source extends EventTarget {
@@ -66,7 +67,7 @@ async function fixture() {
     read(Number(url.split('/').pop()),Number(opts.headers.Range.slice(6).split('-')[0]),opts.signal!))
   const failed = vi.fn(), changed = vi.fn(), rejected = vi.fn()
   const controller = attachDash(video as unknown as HTMLVideoElement,
-    {duration:60, video:[track(64),track(32),track(16)], audio:[track(1)], mp4:[], quality:64, label:'64', qualities:[]},
+    {duration:60, video:[track(64),track(32),track(16),...variants], audio:[track(1)], mp4:[], quality:64, label:'64', qualities:[]},
     64, 0, changed, failed, rejected)
   media.dispatchEvent(new Event('sourceopen'))
   await vi.waitFor(() => expect(audio.end).toBe(40), {interval:5})
@@ -137,6 +138,58 @@ it('can replace a prebuffered tail after the media source reached end-of-stream'
   await vi.waitFor(() => expect(picture.log).toContain('16/8'), {interval:5})
   expect(picture.log).toContain('remove/35')
   expect(video.currentTime).toBe(31)
+  controller.dispose()
+})
+it('keeps the full catalog, but only selects returned, decodable representations', () => {
+  vi.stubGlobal('window', globalThis)
+  vi.stubGlobal('MediaSource', {isTypeSupported: (mime: string) => !mime.includes('hvc1')})
+  const av1 = {...track(80), codecs:'av01.0.08M.08'}
+  const hevc = {...track(116), codecs:'hvc1.1.6.L150.90'}
+  const video = [track(32), hevc, av1, {...track(32), codecs:av1.codecs}, track(16)]
+  const rows = playable(video, true)
+  expect(rows).toEqual([av1, track(32), track(16)])
+  const data = {duration:60, video, audio:[track(1)], mp4:[], quality:32, label:'32',
+    qualities:[120,116,80,64,32,16].map(id => ({id,label:String(id),needVip:id >= 116}))}
+  expect(qualityChoices(data, rows, false).map(row => [row.id, row.access])).toEqual([
+    [120,'vip'],[116,'decoder'],[80,undefined],[64,'login'],[32,undefined],[16,undefined],
+  ])
+  expect(qualityChoices(data, rows, true)[3].access).toBe('check')
+  expect(qualityChoices(data, [...rows,track(120)], true)[0].access).toBeUndefined()
+})
+it('can add a newly authorized AV1 rendition without resetting the timeline or the audio', async () => {
+  const {controller,picture,audio,video,failed,tick,changed} = await fixture()
+  const quality = {...track(80), codecs:'av01.0.08M.08'}
+  const before = audio.log.slice()
+  controller.select(80, quality)
+  await vi.waitFor(() => expect(picture.log).toContain('80/2'), {interval:5})
+  expect(picture.log).toContain('video/mp4; codecs="av01.0.08M.08"')
+  expect(video.currentTime).toBe(1.8)
+  tick(5.1)
+  expect(changed).toHaveBeenLastCalledWith(quality)
+  expect(audio.log).toEqual(before)
+  expect(failed).not.toHaveBeenCalled()
+  controller.dispose()
+})
+it('prefers an alternate encoding of the same tier if its primary CDN is down', async () => {
+  const av1 = {...track(32), codecs:'av01.0.08M.08', urls:['https://example.invalid/31']}
+  const {controller,picture,failed,rejected,read,changed,tick} = await fixture([av1])
+  read.mockRejectedValueOnce(Error('unavailable AVC origin'))
+  controller.select(32)
+  await vi.waitFor(() => expect(picture.log).toContain('31/2'), {interval:5})
+  tick(5.1)
+  expect(changed).toHaveBeenLastCalledWith(av1)
+  expect(failed).not.toHaveBeenCalled()
+  expect(rejected).not.toHaveBeenCalled()
+  controller.dispose()
+})
+it('rejects an unavailable codec switch before evicting any buffered frames', async () => {
+  const {controller,picture,rejected,failed} = await fixture()
+  const before = picture.log.slice()
+  picture.changeType = () => { throw Error('unsupported') }
+  controller.select(120, {...track(120), codecs:'hvc1.1.6.L150.90'})
+  await vi.waitFor(() => expect(rejected).toHaveBeenCalledWith(64,120), {interval:5})
+  expect(picture.log).toEqual(before)
+  expect(failed).not.toHaveBeenCalled()
   controller.dispose()
 })
 it('prefers a common boundary and never chooses past the existing buffer', () => {

@@ -8,6 +8,11 @@ namespace NewBilibili.Tests;
 public sealed class PlaybackTests
 {
     private const string Bv = "BV1234567890";
+    private static string Nav => Response(new { wbi_img = new
+    {
+        img_url = "https://i0.hdslb.com/" + new string('1',32) + ".png",
+        sub_url = "https://i0.hdslb.com/" + new string('2',32) + ".png"
+    }});
     private const string Ok = """{"code":0}""";
     private static string Response(object data) => JsonSerializer.Serialize(new { code = 0, data });
 
@@ -66,7 +71,7 @@ public sealed class PlaybackTests
     }
 
     [Fact]
-    public async Task DashExposesOnlyReturnedAvcTracksAndSafeBackupsWithIndexRanges()
+    public async Task DashPreservesAdvertisedTiersAndAuthorizedCodecVariantsWithSafeUrls()
     {
         const string valid = "https://a.bilivideo.com/path.m4s?test=1&v=2";
         static object Track(int id, string codec, string url, string index = "71-300", string[]? backups = null)
@@ -76,9 +81,11 @@ public sealed class PlaybackTests
                 width = 854, height = 480, bandwidth = 400000,
                 segment_base = new { initialization = "0-70", index_range = index }
             };
-        var stub = new Stub(Response(new
+        var stub = new Stub(Nav, Response(new
         {
             timelength = 42001, quality = 80,
+            accept_quality = new[] {120, 116, 80, 64, 32, 16},
+            accept_description = new[] {"4K 超高清", "1080P 60帧"},
             support_formats = new[] { new { quality = 80, new_description = "1080P 高清" },
                                       new { quality = 32, new_description = "480P 标清" } },
             dash = new
@@ -86,6 +93,10 @@ public sealed class PlaybackTests
                 video = new[]
                 {
                     Track(80, "hev1.1.22", valid),
+                    Track(80, "av01.0.08M.08", valid),
+                    Track(80, "hvc1.1.6.L120.90", valid),
+                    Track(80, "avc1.640033", valid),
+                    Track(64, "unknown.1", valid),
                     Track(64, "avc1.64001F", "https://a.bilivideo.com.attacker.invalid/"),
                     Track(64, "avc1.64001F", valid, "80-1"),
                     Track(32, "avc1.64001F", "http://cdn.bilivideo.com/video", backups:
@@ -99,20 +110,28 @@ public sealed class PlaybackTests
         using var http = new HttpClient(stub);
         var streams = await new PlaybackApi(http).GetStreamsAsync(Bv, 123, 0, 80, false, default);
         Assert.Equal(42.001, streams.Duration);
-        Assert.Equal(32, streams.Quality);
-        Assert.Equal("480P 标清", streams.Label);
-        Assert.Equal(new[] { 32, 16 }, streams.Qualities.Select(q => q.Id));
-        Assert.Equal(valid, Assert.Single(streams.Video[0].Urls));
-        Assert.Equal("71-300", streams.Video[0].Index);
+        Assert.Equal(80, streams.Quality);
+        Assert.Equal("1080P 高清", streams.Label);
+        Assert.Equal(new[] { 120, 116, 80, 64, 32, 16 }, streams.Qualities.Select(q => q.Id));
+        Assert.Equal(new[] { 120, 116 }, streams.Qualities.Where(q => q.NeedVip).Select(q => q.Id));
+        Assert.Equal("720P 准高清", streams.Qualities.Single(q => q.Id == 64).Label);
+        Assert.Equal(4, streams.Video.Count(v => v.Id == 80));
+        Assert.DoesNotContain(streams.Video, v => v.Id is 120 or 116 or 64);
+        var backup = streams.Video.Single(v => v.Id == 32);
+        Assert.Equal(valid, Assert.Single(backup.Urls));
+        Assert.Equal("71-300", backup.Index);
         Assert.Equal("0-40", Assert.Single(streams.Audio).Init);
         Assert.Empty(streams.Mp4);
-        Assert.Contains("fnval=16", Assert.Single(stub.Requests).Path);
+        Assert.StartsWith("/x/player/wbi/playurl?", stub.Requests[1].Path);
+        Assert.Contains("w_rid=", stub.Requests[1].Path);
+        Assert.Contains("fnval=4048", stub.Requests[1].Path);
+        Assert.Contains("fourk=1", stub.Requests[1].Path);
     }
 
     [Fact]
     public async Task FallsBackToSingleMp4WhenDashIsMissing()
     {
-        var stub = new Stub(Response(new { }), Response(new
+        var stub = new Stub(Response(new { }), Response(new {accept_quality = new[] {120, 80, 64}}), Response(new
         {
             format = "mp4720", quality = 64, timelength = 42000,
             durl = new[] { new { url = "https://cdn.bilivideo.com/a.mp4" } }
@@ -122,9 +141,13 @@ public sealed class PlaybackTests
         Assert.Empty(streams.Video);
         Assert.Equal(64, streams.Quality);
         Assert.Equal("https://cdn.bilivideo.com/a.mp4", Assert.Single(streams.Mp4));
-        Assert.Equal(2, stub.Requests.Count);
-        Assert.Contains("qn=64", stub.Requests[1].Path);
-        Assert.Contains("fnval=1&platform=html5", stub.Requests[1].Path);
+        Assert.Equal(new[] {120, 80, 64}, streams.Qualities.Select(q => q.Id));
+        Assert.True(streams.Qualities.Single(q => q.Id == 80).DashOnly);
+        Assert.False(streams.Qualities.Single(q => q.Id == 64).DashOnly);
+        Assert.Equal(3, stub.Requests.Count);
+        Assert.StartsWith("/x/player/playurl?", stub.Requests[1].Path);
+        Assert.Contains("qn=64", stub.Requests[2].Path);
+        Assert.Contains("fnval=1&platform=html5", stub.Requests[2].Path);
     }
 
     [Theory]
@@ -303,6 +326,16 @@ public sealed class PlaybackTests
         Assert.Contains("cid=12&progress=321", stub.Requests[4].Form);
         Assert.Contains("message=ok%26x%3Dy", stub.Requests[5].Form);
     }
+
+    [Theory]
+    [InlineData("https://node.mcdn.bilivideo.cn:8082/test", true)]
+    [InlineData("https://cdn.bilivideo.com:8082/test", false)]
+    [InlineData("https://node.mcdn.bilivideo.cn:8000/test", false)]
+    [InlineData("https://node.mcdn.bilivideo.cn.invalid:8082/test", false)]
+    [InlineData("https://user@node.mcdn.bilivideo.cn:8082/test", false)]
+    [InlineData("http://node.mcdn.bilivideo.cn:8082/test", false)]
+    public void AllowsOnlyTheSpecificAdditionalMediaOrigin(string url, bool allowed) =>
+        Assert.Equal(allowed, PlaybackApi.IsMediaOrigin(new Uri(url)));
 
     [Fact]
     public async Task InvalidInputCannotSendAnyRequest()
