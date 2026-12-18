@@ -10,8 +10,9 @@ internal sealed class ClientBridge : IDisposable
 {
     private sealed record Request(long Id, string Method, Parameters? Params);
     private sealed record Parameters(
-        string? Source, string? Cursor, string? Query, long Id, long Mid, string? Url, bool Dark,
-        string? Bvid, bool? Add, Guid? Attempt);
+        string? Source, string? Cursor, string? Query, long Id, long Mid, bool Dark,
+        string? Bvid, bool? Add, Guid? Attempt, long Aid, long Cid, long EpId, int Quality, bool Mp4,
+        int Segment, int Mode, int Color, string? Text, int Progress, int Page, int Count);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly AppWindow _window;
@@ -81,7 +82,7 @@ internal sealed class ClientBridge : IDisposable
             Post(new { id, result });
         }
         catch (OperationCanceledException) { Post(new { id, error = "请求已取消，请刷新后重试。" }); }
-        catch (ArgumentException) { Post(new { id, error = "请求参数无效或不是哔哩哔哩站内链接。" }); }
+        catch (ArgumentException) { Post(new { id, error = "请求参数无效。" }); }
         catch (HttpRequestException) { Post(new { id, error = "暂时无法连接哔哩哔哩，请检查网络后重试。" }); }
         catch (ApiError error) { Post(new { id, error = error.Message }); }
         catch (Exception) { Post(new { id, error = "请求失败，请稍后重试。" }); }
@@ -100,12 +101,8 @@ internal sealed class ClientBridge : IDisposable
             case "theme":
                 _window.SetTheme(p?.Dark == true);
                 return true;
-            case "open" when BrowserPolicy.IsOfficial(p?.Url):
-                await _window.OpenSiteAsync(p!.Url!);
-                return true;
-            case "external" when BrowserPolicy.IsOfficial(p?.Url):
-                BrowserPolicy.OpenExternal(p!.Url!);
-                return true;
+            case "compact":
+                return _window.SetCompact(p?.Add == true);
             case "startLogin" or "pollLogin" or "cancelLogin" when p?.Attempt is Guid attempt:
                 return await SignInAsync(request.Method, attempt, ct);
             case "logout":
@@ -113,7 +110,9 @@ internal sealed class ClientBridge : IDisposable
                 await _app.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.Cookies);
                 if (!_disposed) Notify("authChanged");
                 return true;
-            case "profile" or "videos" or "following" or "folders" or "later":
+            case "profile" or "videos" or "following" or "folders" or "later" or "explore" or "follow" or "liveSend"
+                or "details" or "streams" or "actions" or "related" or "comments" or "like" or "coin"
+                or "favoriteFolders" or "favorite" or "comment" or "report" or "danmaku" or "sendDanmaku":
                 return await QueryAsync(request.Method, p, ct);
             default:
                 throw new ArgumentException();
@@ -159,11 +158,17 @@ internal sealed class ClientBridge : IDisposable
 
     private async Task<object> QueryAsync(string method, Parameters? p, CancellationToken ct)
     {
-        var cookies = await _app.CookieManager.GetCookiesAsync(BrowserPolicy.Api);
+        var origin = method switch
+        {
+            "explore" => ExploreApi.HostFor(p?.Source),
+            "liveSend" => ExploreApi.HostFor("liveSend"),
+            _ => BrowserPolicy.Api
+        };
+        var cookies = await _app.CookieManager.GetCookiesAsync(origin);
         ct.ThrowIfCancellationRequested();
         using var http = new HttpClient(_transport, disposeHandler: false)
         {
-            BaseAddress = new Uri(BrowserPolicy.Api),
+            BaseAddress = new Uri(origin),
             Timeout = TimeSpan.FromSeconds(15)
         };
         http.DefaultRequestHeaders.Referrer = new Uri("https://www.bilibili.com/");
@@ -173,6 +178,14 @@ internal sealed class ClientBridge : IDisposable
             http.DefaultRequestHeaders.Add("Cookie", string.Join("; ", cookies.Select(c => $"{c.Name}={c.Value}")));
 
         var api = new BiliApi(http);
+        var player = new PlaybackApi(http);
+        string Csrf()
+        {
+            var csrf = cookies.FirstOrDefault(c => c.Name == "bili_jct")?.Value;
+            if (string.IsNullOrWhiteSpace(csrf) || !cookies.Any(c => c.Name == "SESSDATA" && c.Value.Length > 0))
+                throw new ApiError("请先登录哔哩哔哩。");
+            return csrf;
+        }
         try
         {
             if (method == "later")
@@ -180,14 +193,33 @@ internal sealed class ClientBridge : IDisposable
                 if (p?.Add is not bool add || p.Bvid is not { Length: 12 } bv ||
                     !bv.StartsWith("BV", StringComparison.Ordinal) || !bv.All(char.IsAsciiLetterOrDigit))
                     throw new ArgumentException();
-                var csrf = cookies.FirstOrDefault(c => c.Name == "bili_jct")?.Value;
-                if (string.IsNullOrEmpty(csrf) || !cookies.Any(c => c.Name == "SESSDATA" && c.Value.Length > 0))
-                    throw new ApiError("登录后才能使用稍后再看。");
-                await api.SetLaterAsync(bv, add, csrf, ct);
+                await api.SetLaterAsync(bv, add, Csrf(), ct);
+                return true;
+            }
+            if (method == "follow" && p?.Add is bool follow && p.Id > 0)
+            {
+                await new ExploreApi(http).FollowAsync(p.Id, follow, Csrf(), ct);
                 return true;
             }
             object result = method switch
             {
+                "liveSend" when p?.Text != null => await new ExploreApi(http).LiveSendAsync(p.Id, p.Text, Csrf(), ct),
+                "explore" when p?.Source != null =>
+                    await new ExploreApi(http).GetAsync(p.Source, p.Id, p.Cursor, p.Query, ct),
+                "details" when p != null => await player.GetDetailsAsync(p.Bvid, p.EpId, ct),
+                "streams" when p?.Cid > 0 => await player.GetStreamsAsync(p.Bvid, p.Cid, p.EpId, p.Quality, p.Mp4, ct),
+                "related" when p?.Bvid != null => await player.GetRelatedAsync(p.Bvid, ct),
+                "comments" when p?.Aid > 0 => await player.GetCommentsAsync(p.Aid, p.Page, ct),
+                "actions" when p?.Aid > 0 => await player.GetActionsAsync(p.Aid, ct),
+                "like" when p?.Add is bool like => await player.SetLikeAsync(p.Aid, like, Csrf(), ct),
+                "favoriteFolders" when p?.Mid > 0 => await player.GetFavoriteFoldersAsync(p.Mid, p.Aid, ct),
+                "favorite" when p?.Add is bool save => await player.SetFavoriteAsync(p.Aid, p.Id, save, Csrf(), ct),
+                "coin" when p?.Aid > 0 => await player.AddCoinAsync(p.Aid, p.Count, Csrf(), ct),
+                "comment" when p?.Text != null => await player.AddCommentAsync(p.Aid, p.Text, Csrf(), ct),
+                "report" when p?.Aid > 0 => await player.ReportAsync(p.Aid, p.Cid, p.Progress, Csrf(), ct),
+                "danmaku" when p?.Cid > 0 => await new DanmakuApi(http).GetAsync(p.Cid, p.Segment, ct),
+                "sendDanmaku" when p?.Text != null => await new DanmakuApi(http).SendAsync(
+                    p.Aid, p.Cid, p.Progress, p.Mode, p.Color, p.Text, Csrf(), ct),
                 "profile" => await api.GetProfileAsync(ct),
                 "videos" when p?.Source is not null =>
                     await api.GetVideosAsync(p.Source, p.Cursor, p.Query, p.Id, ct),

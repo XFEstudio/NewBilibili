@@ -1,0 +1,222 @@
+using System.Net;
+using System.Text.Json;
+using NewBilibili.Core.Api;
+using Xunit;
+
+namespace NewBilibili.Tests;
+
+public sealed class PlaybackTests
+{
+    private const string Bv = "BV1234567890";
+    private const string Ok = """{"code":0}""";
+    private static string Response(object data) => JsonSerializer.Serialize(new { code = 0, data });
+
+    // No account, CDN or API requests leave this handler, including actions that spend coins.
+    private sealed class Stub(params string[] responses) : HttpMessageHandler
+    {
+        public List<(HttpMethod Method, string Path, string? Form)> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var uri = request.RequestUri!;
+            Assert.Equal("https://api.bilibili.com", uri.GetLeftPart(UriPartial.Authority));
+            Requests.Add((request.Method, uri.PathAndQuery,
+                request.Content == null ? null : await request.Content.ReadAsStringAsync(ct)));
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(responses[Requests.Count - 1]) };
+        }
+    }
+
+    [Fact]
+    public async Task MultiPartArchivePreservesPerPartIdsAndIgnoresForeignRedirects()
+    {
+        var stub = new Stub(Response(new
+        {
+            bvid = Bv, aid = 42, title = "分集", owner = new { name = "作者", mid = 15 },
+            desc = "介绍", stat = new { like = 35, reply = 7, favorite = 6 },
+            redirect_url = "https://www.bilibili.com.invalid/bangumi/play/ep34",
+            pages = new[] { new { cid = 3L, part = "第一部分", page = 1, duration = 13 },
+                            new { cid = 12345678901, part = "第二部分", page = 2, duration = 18 } }
+        }));
+        using var http = new HttpClient(stub);
+        var details = await new PlaybackApi(http).GetDetailsAsync(Bv, 0, default);
+        Assert.Equal((35, 7, 6), (details.Likes, details.Replies, details.Favorites));
+        Assert.Equal("介绍", details.Description);
+        Assert.Equal(new PlaybackPart(12345678901, 2, "第二部分", 18, 0, Bv, 42), details.Parts[1]);
+        Assert.Equal("/x/web-interface/view?bvid=" + Bv, Assert.Single(stub.Requests).Path);
+    }
+
+    [Fact]
+    public async Task OfficialEpisodeRedirectUsesNumericIdAndCurrentEpisode()
+    {
+        var stub = new Stub(Response(new { redirect_url = "https://www.bilibili.com/bangumi/play/ep222?from=test" }),
+            """
+            {"code":0,"result":{"title":"示例","episodes":[
+              {"id":221,"aid":41,"cid":81,"bvid":"BV1234567891","title":"1","duration":130000},
+              {"id":222,"aid":42,"cid":82,"bvid":"BV1234567890","title":"2","long_title":"第二集","duration":126490}
+            ]}}
+            """);
+        using var http = new HttpClient(stub);
+        var details = await new PlaybackApi(http).GetDetailsAsync(Bv, 0, default);
+        Assert.Equal(222, details.EpId);
+        Assert.Equal(42, details.Aid);
+        Assert.Equal(127, details.Video.Duration);
+        Assert.Equal(Bv, details.Video.Bvid);
+        Assert.Equal("2 第二集", details.Parts[1].Title);
+        Assert.Equal("/pgc/view/web/season?ep_id=222", stub.Requests[1].Path);
+    }
+
+    [Fact]
+    public async Task DashExposesOnlyReturnedAvcTracksAndSafeBackupsWithIndexRanges()
+    {
+        const string valid = "https://a.bilivideo.com/path.m4s?test=1&v=2";
+        static object Track(int id, string codec, string url, string index = "71-300", string[]? backups = null)
+            => new
+            {
+                id, codecs = codec, base_url = url, backup_url = backups,
+                width = 854, height = 480, bandwidth = 400000,
+                segment_base = new { initialization = "0-70", index_range = index }
+            };
+        var stub = new Stub(Response(new
+        {
+            timelength = 42001, quality = 80,
+            support_formats = new[] { new { quality = 80, new_description = "1080P 高清" },
+                                      new { quality = 32, new_description = "480P 标清" } },
+            dash = new
+            {
+                video = new[]
+                {
+                    Track(80, "hev1.1.22", valid),
+                    Track(64, "avc1.64001F", "https://a.bilivideo.com.attacker.invalid/"),
+                    Track(64, "avc1.64001F", valid, "80-1"),
+                    Track(32, "avc1.64001F", "http://cdn.bilivideo.com/video", backups:
+                        ["https://evil@a.bilivideo.com/", "https://a.bilivideo.com:8000/", valid, valid]),
+                    Track(16, "avc1.64001E", valid)
+                },
+                audio = new[] { new { id = 30232, codecs = "mp4a.40.2", bandwidth = 90000,
+                    baseUrl = "https://x.bilivideo.cn/audio", SegmentBase = new { Initialization = "0-40", indexRange = "41-500" } } }
+            }
+        }));
+        using var http = new HttpClient(stub);
+        var streams = await new PlaybackApi(http).GetStreamsAsync(Bv, 123, 0, 80, false, default);
+        Assert.Equal(42.001, streams.Duration);
+        Assert.Equal(32, streams.Quality);
+        Assert.Equal("480P 标清", streams.Label);
+        Assert.Equal(new[] { 32, 16 }, streams.Qualities.Select(q => q.Id));
+        Assert.Equal(valid, Assert.Single(streams.Video[0].Urls));
+        Assert.Equal("71-300", streams.Video[0].Index);
+        Assert.Equal("0-40", Assert.Single(streams.Audio).Init);
+        Assert.Empty(streams.Mp4);
+        Assert.Contains("fnval=16", Assert.Single(stub.Requests).Path);
+    }
+
+    [Fact]
+    public async Task FallsBackToSingleMp4WhenDashIsMissing()
+    {
+        var stub = new Stub(Response(new { }), Response(new
+        {
+            format = "mp4720", quality = 64, timelength = 42000,
+            durl = new[] { new { url = "https://cdn.bilivideo.com/a.mp4" } }
+        }));
+        using var http = new HttpClient(stub);
+        var streams = await new PlaybackApi(http).GetStreamsAsync(Bv, 44, 0, 64, false, default);
+        Assert.Empty(streams.Video);
+        Assert.Equal(64, streams.Quality);
+        Assert.Equal("https://cdn.bilivideo.com/a.mp4", Assert.Single(streams.Mp4));
+        Assert.Equal(2, stub.Requests.Count);
+        Assert.Contains("qn=64", stub.Requests[1].Path);
+        Assert.Contains("fnval=1&platform=html5", stub.Requests[1].Path);
+    }
+
+    [Theory]
+    [InlineData("""{"code":0,"result":{"is_drm":true}}""")]
+    [InlineData("""{"code":0,"result":{"is_preview":1}}""")]
+    [InlineData("""{"code":-10403,"message":"sensitive"}""")]
+    public async Task NeverRetriesProtectedOrRestrictedEpisodesWithAnotherFormat(string response)
+    {
+        var stub = new Stub(response);
+        using var http = new HttpClient(stub);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new PlaybackApi(http).GetStreamsAsync(null, 19, 40, 0, false, default));
+        Assert.DoesNotContain("sensitive", error.Message);
+        Assert.StartsWith("/pgc/player/web/playurl?ep_id=40&cid=19", Assert.Single(stub.Requests).Path);
+    }
+
+    [Fact]
+    public async Task RelatedFiltersSelfAndAdsAndCommentPaginationPreservesLargeIds()
+    {
+        static object Related(string bvid, bool ad = false) =>
+            new { bvid, title = "示例", owner = new { name = "用户", mid = 11 }, is_ad = ad };
+        var stub = new Stub(Response(new[] { Related(Bv), Related("BV1234567891", true), Related("BV1234567892") }),
+            Response(new { page = new { size = 1, count = 4 }, replies = new[] {
+                new { rpid_str = "987654321123456789", mid = 44, member = new { uname = "用户" },
+                    content = new { message = "这是一条评论" }, like = 15 }
+            } }));
+        using var http = new HttpClient(stub);
+        var api = new PlaybackApi(http);
+        Assert.Equal("BV1234567892", Assert.Single(await api.GetRelatedAsync(Bv, default)).Bvid);
+        var comments = await api.GetCommentsAsync(44, 1, default);
+        Assert.Equal("2", comments.Next);
+        Assert.Equal("987654321123456789", Assert.Single(comments.Items).Id);
+    }
+
+    [Fact]
+    public async Task FavoriteFoldersAreScopedToTheUserAndSelectedVideo()
+    {
+        var stub = new Stub(Response(new
+        {
+            list = new[]
+            {
+                new { id = 8, mid = 4, title = "默认", media_count = 12, fav_state = 1 },
+                new { id = 9, mid = 4, title = "旅行", media_count = 21, fav_state = 0 },
+                new { id = 10, mid = 5, title = "其他", media_count = 31, fav_state = 1 }
+            }
+        }));
+        using var http = new HttpClient(stub);
+        var folders = await new PlaybackApi(http).GetFavoriteFoldersAsync(4, 12345678901, default);
+        Assert.Equal(new[] { new FavoriteFolder(8, "默认", 12, true), new FavoriteFolder(9, "旅行", 21, false) }, folders);
+        Assert.EndsWith("?type=2&rid=12345678901&up_mid=4", Assert.Single(stub.Requests).Path);
+    }
+
+    [Fact]
+    public async Task EachActionMakesOneFormPostAndNeverReplaysAnUnconfirmedAction()
+    {
+        var stub = new Stub(Response(new { like = true, favorite = false }), Ok, Ok, Ok, Ok, Ok, "<html>error</html>");
+        using var http = new HttpClient(stub);
+        var api = new PlaybackApi(http);
+        Assert.Equal(new VideoActions(true, false), await api.GetActionsAsync(5, default));
+        Assert.True(await api.SetLikeAsync(5, false, "test", default));
+        Assert.True(await api.SetFavoriteAsync(5, 42, true, "test", default));
+        Assert.True(await api.AddCoinAsync(5, 2, "test", default));
+        Assert.True(await api.ReportAsync(5, 12, 321, "test", default));
+        Assert.True(await api.AddCommentAsync(5, "ok&x=y", "test", default));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => api.AddCoinAsync(5, 1, "test", default));
+        Assert.Contains("未确认", error.Message);
+        Assert.Equal(7, stub.Requests.Count);
+        Assert.All(stub.Requests.Skip(1), request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.DoesNotContain("test", request.Path);
+            Assert.EndsWith("csrf=test", request.Form);
+        });
+        Assert.Contains("like=2", stub.Requests[1].Form);
+        Assert.Contains("add_media_ids=42", stub.Requests[2].Form);
+        Assert.Contains("multiply=2&select_like=0", stub.Requests[3].Form);
+        Assert.Contains("cid=12&progress=321", stub.Requests[4].Form);
+        Assert.Contains("message=ok%26x%3Dy", stub.Requests[5].Form);
+    }
+
+    [Fact]
+    public async Task InvalidInputCannotSendAnyRequest()
+    {
+        var stub = new Stub();
+        using var http = new HttpClient(stub);
+        var api = new PlaybackApi(http);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.GetDetailsAsync("BV12&cid=123", 0, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.GetStreamsAsync(Bv, 0, 0, 0, false, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.SetLikeAsync(1, true, "", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.SetFavoriteAsync(1, 0, true, "test", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.AddCoinAsync(1, 3, "test", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.AddCommentAsync(1, " ", "test", default));
+        Assert.Empty(stub.Requests);
+    }
+}

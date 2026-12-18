@@ -119,7 +119,7 @@ public sealed class BiliApi(HttpClient http)
                 var data = await GetDataAsync("web-interface/history/cursor?type=archive&ps=30" + suffix, ct);
                 var rows = data.Rows("list");
                 var marker = data.Field("cursor");
-                // A page of video history can end with an episode even when we show only BV uploads.
+                // The cursor uses different business types for episodes and regular uploads.
                 var business = marker.Text("business") == "pgc" ? "pgc" : "archive";
                 var next = $"{business}:{marker.Text("max")}:{marker.Text("view_at")}";
                 var more = rows.Length > 0 && marker.Number("max") > 0 && marker.Number("view_at") > 0 && next != cursor;

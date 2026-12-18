@@ -9,8 +9,9 @@ internal static class VideoParser
     public static Video[] Parse(JsonElement[] rows, Func<JsonElement, Video?> parse) =>
         rows.Where(row => !IsPromotion(row))
             .Select(parse).OfType<Video>()
-            .Where(v => v is { Mid: > 0, Title.Length: > 0, Author.Length: > 0 } && IsBvid(v.Bvid))
-            .DistinctBy(v => v.Bvid, StringComparer.Ordinal)
+            .Where(v => v.Title.Length > 0 && v.Author.Length > 0 &&
+                (v.EpId > 0 || (v.Mid > 0 && IsBvid(v.Bvid))))
+            .DistinctBy(v => v.EpId > 0 ? "ep" + v.EpId : v.Bvid, StringComparer.Ordinal)
             .ToArray();
 
     public static bool IsBvid(string? value) => value is { Length: 12 } &&
@@ -83,8 +84,14 @@ internal static class VideoParser
     public static Video? History(JsonElement row)
     {
         var history = row.Field("history");
-        if (history.Text("business") != "archive") return null;
         var duration = row.Seconds();
+        if (history.Text("business") == "pgc" && history.Number("epid") is > 0 and var ep)
+        {
+            var episode = row.Text("show_title");
+            return new Video("", row.Text("title"), row.Image("cover"), 0,
+                episode.Length > 0 ? episode : "番剧影视", duration, Progress: Progress(row, duration), EpId: ep);
+        }
+        if (history.Text("business") != "archive") return null;
         return new Video(history.Text("bvid"), row.Text("title"), row.Image("cover"),
             row.Number("author_mid") ?? 0, row.Text("author_name"), duration,
             Progress: Progress(row, duration), Avatar: row.Image("author_face"), Category: row.Text("tag_name"),

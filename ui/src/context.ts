@@ -7,7 +7,7 @@ type Session = {
   prefs: Prefs
   save: (values: Partial<Prefs>) => void
   login: () => void
-  open: (url: string, external?: boolean) => void
+  open: (url: string) => void
   notify: (text: string) => void
   later: Set<string>
   setLater: (bvid: string, add: boolean) => Promise<boolean>

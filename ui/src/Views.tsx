@@ -1,20 +1,21 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight, CircleAlert, FolderOpen, LoaderCircle, LockKeyhole, RefreshCw, Sparkles, VideoOff } from 'lucide-react'
 import { api } from './bridge'
 import { Feed } from './feed'
+import { AllPosts } from './Explore'
 import { observePageEnd, PageTrail, resolveFolderId } from './pagination'
 import { Avatar, Cards, Skeleton } from './Cards'
 import { useSession } from './context'
 import { spaceUrl } from './utils'
 import type { Creator, Folder, Video } from './types'
 
-function Refresh({action, busy, mix}: {action: () => void; busy: boolean; mix?: boolean}) {
+export function Refresh({action, busy, mix}: {action: () => void; busy: boolean; mix?: boolean}) {
   return <button className="secondary" disabled={busy} onClick={action}>
     <RefreshCw size={16} className={busy ? 'spin' : ''} />{mix ? '换一批' : '刷新'}
   </button>
 }
 
-function PageEnd({busy, more, progress, load, error, retry}: {
+export function PageEnd({busy, more, progress, load, error, retry}: {
   busy: boolean; more: boolean; progress: string | number; load: () => void; error: string; retry: () => void
 }) {
   const marker = useRef<HTMLDivElement>(null)
@@ -29,7 +30,7 @@ function PageEnd({busy, more, progress, load, error, retry}: {
   </div>
 }
 
-function Blank({message, retry, signedOut, children}: {
+export function Blank({message, retry, signedOut, children}: {
   message: string; retry?: () => void; signedOut?: boolean; children?: ReactNode
 }) {
   const {login} = useSession()
@@ -90,7 +91,7 @@ export function Home({visible}: {visible: boolean}) {
         load={() => run('loadMore')} error={view.notice} retry={() => run('fill')} />}
     </> : view.loading || !applied.current ? <Skeleton /> :
       <Blank message={view.notice || '本批视频均已过滤，请调整偏好。'} retry={view.hasMore ? () => run('fill') : refresh}>
-        <button className="text-btn" onClick={() => open('https://t.bilibili.com/')}>查看站内动态<ArrowUpRight size={15}/></button>
+        <button className="text-btn" onClick={() => open('https://t.bilibili.com/')}>查看关注动态<ArrowUpRight size={15}/></button>
       </Blank>}
   </div>
 }
@@ -102,20 +103,12 @@ export const names = {
 export type Library = keyof typeof names
 type LibraryProps = { source: Library; query: string }
 
-function officialUrl(source: Library, query: string, mid: number) {
-  const site = 'https://www.bilibili.com/'
-  return {
-    popular: site + 'v/popular/all', rank: site + 'v/popular/rank/all',
-    following: 'https://t.bilibili.com/', history: site + 'account/history',
-    later: site + 'watchlater/list', favorites: spaceUrl(mid) + '/favlist',
-    creators: spaceUrl(mid) + '/fans/follow', search: 'https://search.bilibili.com/all?keyword=' + encodeURIComponent(query),
-  }[source]
-}
-
 export function Collection({source, query}: LibraryProps) {
   const {profile, open} = useSession()
   const needLogin = !profile.loggedIn && !['popular','rank','search'].includes(source)
   const [version, setVersion] = useState(0)
+  const [showPosts, setShowPosts] = useState(false)
+  const [postsVersion, setPostsVersion] = useState(0)
   const [folderId, setFolderId] = useState(0)
   const [folders, setFolders] = useState<Folder[]>([])
   const activeFolder = resolveFolderId(folders, folderId)
@@ -128,10 +121,10 @@ export function Collection({source, query}: LibraryProps) {
   const trail = useRef(new PageTrail())
   const inFlight = useRef(false)
 
-  function refresh() { setVersion(n => n + 1) }
-  useEffect(() => api.on('siteClosed', () => {
-    if (['history', 'favorites', 'later', 'creators'].includes(source)) refresh()
-  }), [source])
+  function refresh() {
+    if (showPosts) setPostsVersion(n => n + 1)
+    else setVersion(n => n + 1)
+  }
 
   async function load(next = '') {
     if (needLogin || (next && inFlight.current)) return
@@ -164,7 +157,7 @@ export function Collection({source, query}: LibraryProps) {
       } else {
         const result = await api.videos(source, next, query, folder)
         if (!current()) return
-        page = trail.current.append(next, next ? videos : [], result, v => v.bvid)
+        page = trail.current.append(next, next ? videos : [], result, v => v.epId ?? v.bvid)
         setVideos(page.items)
       }
       setCursor(page.next)
@@ -192,17 +185,18 @@ export function Collection({source, query}: LibraryProps) {
       <div className="row">
         {source === 'search' && <button className="text-btn" onClick={() =>
           open('https://search.bilibili.com/upuser?keyword=' + encodeURIComponent(query))}>搜 UP 主<ArrowUpRight size={16}/></button>}
-        {!needLogin && <button className="text-btn" onClick={() => open(officialUrl(source, query, profile.mid))}>
-          {source === 'following' ? '全部动态' : '站内查看'}<ArrowUpRight size={16}/>
-        </button>}
-        {!needLogin && <Refresh action={refresh} busy={busy}/>}
+        {!needLogin && <Refresh action={refresh} busy={!showPosts && busy}/>}
       </div>
     </div>
+    {source === 'following' && !needLogin && <div className="folders" role="group" aria-label="动态类型">
+      <button className={!showPosts ? 'active' : ''} aria-pressed={!showPosts} onClick={() => setShowPosts(false)}>视频投稿</button>
+      <button className={showPosts ? 'active' : ''} aria-pressed={showPosts} onClick={() => setShowPosts(true)}>全部动态</button>
+    </div>}
     {folders.length > 0 && <div className="folders">
       {folders.map(f => <button key={f.id} className={f.id === activeFolder ? 'active' : ''}
         onClick={() => setFolderId(f.id)}><FolderOpen size={16} />{f.title} · {f.count}</button>)}
     </div>}
-    {needLogin ? <Blank message={'登录后查看' + names[source]} signedOut/> :
+    {needLogin ? <Blank message={'登录后查看' + names[source]} signedOut/> : showPosts ? <AllPosts key={postsVersion}/> :
       busy && !hasRows ? <Skeleton/> : <>
         {source === 'creators' ? <div className="creators">
           {creators.map(c => <button key={c.mid} onClick={() => open(spaceUrl(c.mid))}>

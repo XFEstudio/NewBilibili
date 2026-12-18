@@ -35,7 +35,7 @@ try {
         throw 'Incomplete application output'
     }
     Copy-Item -LiteralPath 'README.md' -Destination $staging
-    foreach ($dependency in 'react','react-dom','scheduler','lucide-react') {
+    foreach ($dependency in 'react','react-dom','scheduler','lucide-react','hls.js') {
         Copy-Item -LiteralPath "ui/node_modules/$dependency/LICENSE" -Destination "$staging/licenses/$dependency.txt"
     }
     if (Test-Path -LiteralPath $folder) {

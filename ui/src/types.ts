@@ -11,6 +11,7 @@ export interface Video {
   followed?: boolean
   progress?: number | null
   part?: number | null
+  epId?: number | null
   avatar?: string | null
   category?: string | null
   isAd?: boolean

@@ -6,13 +6,20 @@ internal static class Program
     private static int Main(string[] args)
     {
         string? capture = null;
-        if (args is ["--smoke", var path] && path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+        string? playback = null;
+        if (args is ["--smoke-play", var id, var output] && output.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+            && System.Text.RegularExpressions.Regex.IsMatch(id, @"^(BV[a-zA-Z0-9]{10}|ep[0-9]{1,13}|live[0-9]{1,13})$"))
+        {
+            playback = id;
+            capture = Path.GetFullPath(output);
+        }
+        else if (args is ["--smoke", var path] && path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
             capture = Path.GetFullPath(path);
         else if (args.Length != 0)
             return 2;
 
         ApplicationConfiguration.Initialize();
-        using var window = new AppWindow(capture);
+        using var window = new AppWindow(capture, playback);
         Application.Run(window);
         return window.ExitCode;
     }

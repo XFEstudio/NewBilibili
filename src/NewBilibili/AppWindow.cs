@@ -7,14 +7,10 @@ namespace NewBilibili;
 internal sealed partial class AppWindow : Form
 {
     private readonly WebView2 _app = new() { Dock = DockStyle.Fill, AllowExternalDrop = false };
-    private readonly string? _capture;
+    private readonly string? _capture, _playback;
     private readonly CancellationTokenSource _closing = new();
     private ClientBridge? _bridge;
-    private SitePanel? _site;
     private bool _dark;
-    private bool _leavingSite;
-    private bool _openingSite;
-    private int? _previousSession;
 
     private sealed record Placement(Rectangle Bounds, FormWindowState State, Size Minimum);
     private Placement? _fullScreen;
@@ -22,9 +18,10 @@ internal sealed partial class AppWindow : Form
 
     public int ExitCode { get; private set; }
 
-    public AppWindow(string? capture)
+    public AppWindow(string? capture, string? playback)
     {
         _capture = capture;
+        _playback = playback;
         Text = "NewBilibili";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.White;
@@ -64,7 +61,9 @@ internal sealed partial class AppWindow : Form
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "NewBilibili", "WebView2")
                 : Path.Combine(Path.GetTempPath(), "NewBilibili.Smoke", "WebView2");
-            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: data);
+            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: data,
+                options: _playback == null ? null : new CoreWebView2EnvironmentOptions(
+                    additionalBrowserArguments: "--autoplay-policy=no-user-gesture-required"));
             ct.ThrowIfCancellationRequested();
             if (_capture == null)
                 await _app.EnsureCoreWebView2Async(environment);
@@ -77,10 +76,21 @@ internal sealed partial class AppWindow : Form
             }
             ct.ThrowIfCancellationRequested();
             var web = _app.CoreWebView2;
-            BrowserPolicy.Configure(web, local: true);
+            BrowserPolicy.Configure(web);
+            web.ContainsFullScreenElementChanged += (_, _) => SetFullScreen(web.ContainsFullScreenElement);
             web.SetVirtualHostNameToFolderMapping(BrowserPolicy.Host, content,
                 CoreWebView2HostResourceAccessKind.Deny);
             _bridge = new ClientBridge(this, web);
+            if (_playback != null && _capture != null)
+            {
+                web.IsMuted = true;
+                var route = _playback.StartsWith("ep") ? "https://www.bilibili.com/bangumi/play/" + _playback :
+                    _playback.StartsWith("live") ? "https://live.bilibili.com/" + _playback[4..] : _playback;
+                web.Navigate(BrowserPolicy.Home + "#" + route);
+                ExitCode = await SmokeCapture.PlayAsync(web, _capture, ct) ? 0 : 3;
+                Close();
+                return;
+            }
             web.Navigate(BrowserPolicy.Home);
             if (_capture != null)
             {
@@ -119,57 +129,6 @@ internal sealed partial class AppWindow : Form
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int length);
 
-    public async Task OpenSiteAsync(string address)
-    {
-        if (_site != null || _openingSite || !BrowserPolicy.IsOfficial(address))
-            throw new ArgumentException();
-        _openingSite = true;
-        try
-        {
-            _previousSession = await ReadSessionAsync();
-            if (IsDisposed) return;
-            var site = new SitePanel(this, _dark);
-            _site = site;
-            Controls.Add(site);
-            site.BringToFront();
-            _app.Hide();
-            await site.OpenAsync(_app.CoreWebView2.Environment, address);
-        }
-        catch
-        {
-            if (!IsDisposed) LeaveSite();
-            throw;
-        }
-        finally { _openingSite = false; }
-    }
-
-    // Compare only an in-memory marker. Neither the local page nor logs receive cookies.
-    private async Task<int?> ReadSessionAsync()
-    {
-        var cookies = await _app.CoreWebView2.CookieManager.GetCookiesAsync(BrowserPolicy.Api);
-        return cookies.FirstOrDefault(c => c.Name == "SESSDATA" && c.Value.Length > 0)
-            ?.Value.GetHashCode(StringComparison.Ordinal);
-    }
-
-    public async void LeaveSite()
-    {
-        if (_site == null || _leavingSite || IsDisposed) return;
-        _leavingSite = true;
-        var changed = true;
-        try { changed = _previousSession != await ReadSessionAsync(); }
-        catch (Exception) { /* Re-check account status if WebView2 failed while closing. */ }
-        if (IsDisposed) return;
-        SetFullScreen(false);
-        if (_compact != null) ToggleCompact();
-        _site.Dispose(); // stop audio and discard the site's back stack
-        _site = null;
-        _app.Show();
-        if (_capture == null) _app.Focus();
-        _leavingSite = false;
-        if (changed) _bridge?.Notify("authChanged");
-        _bridge?.Notify("siteClosed");
-    }
-
     private Placement SavePlacement()
     {
         var state = WindowState;
@@ -190,31 +149,28 @@ internal sealed partial class AppWindow : Form
 
     public void SetFullScreen(bool enabled)
     {
-        if (_site == null || enabled == (_fullScreen != null)) return;
+        if (enabled == (_fullScreen != null)) return;
         if (enabled)
         {
             var screen = Screen.FromControl(this);
             _fullScreen = SavePlacement();
-            _site.ShowToolbar(false);
             FormBorderStyle = FormBorderStyle.None;
             Bounds = screen.Bounds;
         }
         else
         {
             FormBorderStyle = FormBorderStyle.Sizable;
-            _site.ShowToolbar(true);
             RestorePlacement(_fullScreen!);
             _fullScreen = null;
             SetTheme(_dark);
         }
     }
 
-    public void ToggleFullScreen() => SetFullScreen(_fullScreen == null);
-
-    public void ToggleCompact()
+    public bool SetCompact(bool enabled)
     {
-        if (_site == null || _fullScreen != null) return;
-        if (_compact == null)
+        if (enabled == (_compact != null)) return enabled;
+        if (_fullScreen != null) return _compact != null;
+        if (enabled)
         {
             var area = Screen.FromControl(this).WorkingArea;
             _compact = SavePlacement();
@@ -224,11 +180,11 @@ internal sealed partial class AppWindow : Form
         }
         else
         {
-            RestorePlacement(_compact);
+            RestorePlacement(_compact!);
             _compact = null;
         }
         TopMost = _compact != null;
-        _site.SetCompact(TopMost);
+        return TopMost;
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

@@ -36,7 +36,6 @@ internal sealed partial class AppWindow
         if (_maximized == maximized) return;
         _maximized = maximized;
         _bridge?.Notify("windowState");
-        _site?.UpdateCaption(maximized);
     }
 
     protected override void WndProc(ref Message m)

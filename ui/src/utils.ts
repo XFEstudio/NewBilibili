@@ -26,7 +26,7 @@ export const spaceUrl = (mid: number) => 'https://space.bilibili.com/' + mid
 export const videoUrl = (bvid: string) => 'https://www.bilibili.com/video/' + bvid + '/'
 export function playbackUrl(v: Video) {
   const t = v.progress ?? 0
-  const url = new URL(videoUrl(v.bvid))
+  const url = new URL(v.epId ? 'https://www.bilibili.com/bangumi/play/ep' + v.epId : videoUrl(v.bvid))
   if (v.part && v.part > 1) url.searchParams.set('p', String(v.part))
   if (t > 0 && t < v.duration) url.searchParams.set('t', String(t))
   return url.toString()

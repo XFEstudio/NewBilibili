@@ -39,6 +39,91 @@ internal static class SmokeCapture
         })()
         """;
 
+    public static async Task<bool> PlayAsync(CoreWebView2 web, string path, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        const string read = """
+            (() => {
+              const v = document.querySelector('video');
+              const q = v?.getVideoPlaybackQuality();
+              const box = selector => {
+                const b = document.querySelector(selector)?.getBoundingClientRect();
+                return b && [b.x,b.y,b.width,b.height];
+              };
+              return {
+                live: !!document.querySelector('.ex-room'),
+                local: location.origin === 'https://app.newbilibili.local',
+                viewport: [innerWidth,innerHeight,devicePixelRatio],
+                screen: box('video'), controls: box('.deck'), composer: box('.dm-bar'),
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                ready: v?.readyState, playing: v && !v.paused, time: v?.currentTime ?? 0,
+                rate: v?.playbackRate, duration: v?.duration,
+                frames: q?.totalVideoFrames ?? 0, dropped: q?.droppedVideoFrames,
+                audioBytes: v?.webkitAudioDecodedByteCount, videoBytes: v?.webkitVideoDecodedByteCount,
+                dimensions: [v?.videoWidth, v?.videoHeight],
+                buffered: v?.buffered.length && v.buffered.end(v.buffered.length-1),
+                quality: document.querySelector('.resolution')?.innerText,
+                mediaSource: v?.src.startsWith('blob:'), danmaku: document.querySelectorAll('.dm-layer span').length,
+                failure: document.querySelector('.video-failure, .ex-room [role=alert], .blank p')?.textContent,
+                error: v?.error?.code, text: document.body?.innerText.slice(0,420)
+              }
+            })()
+            """;
+        var timer = Stopwatch.StartNew();
+        var samples = new List<JsonElement>();
+        var captured = false;
+        double? firstPlay = null;
+        double? playingSince = null;
+        double? soughtAt = null;
+
+        async Task Capture()
+        {
+            await using var image = File.Create(path);
+            await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+        }
+        while (timer.Elapsed < TimeSpan.FromSeconds(40))
+        {
+            await Task.Delay(500, ct);
+            if (!BrowserPolicy.IsAppPage(web.Source)) continue;
+            var sample = JsonSerializer.Deserialize<JsonElement>(await web.ExecuteScriptAsync(read));
+            if (sample.ValueKind != JsonValueKind.Object) continue;
+            var values = sample.EnumerateObject().ToDictionary(p => p.Name, p => p.Value);
+            values["elapsedMs"] = JsonSerializer.SerializeToElement(timer.ElapsedMilliseconds);
+            samples.Add(JsonSerializer.SerializeToElement(values));
+            var seconds = sample.GetProperty("time").GetDouble();
+            if (sample.TryGetProperty("playing", out var playing) && playing.GetBoolean() && seconds > 0)
+                firstPlay ??= seconds;
+            if (firstPlay != null) playingSince ??= timer.Elapsed.TotalSeconds;
+            if (!captured && seconds - firstPlay > 1.15 && sample.GetProperty("frames").GetInt32() > 0)
+            {
+                await Capture();
+                captured = true;
+            }
+            if (captured && timer.Elapsed.TotalSeconds - playingSince > 10 && seconds - firstPlay >= 8)
+            {
+                if (sample.GetProperty("live").GetBoolean() || sample.GetProperty("duration").ValueKind != JsonValueKind.Number ||
+                    sample.GetProperty("duration").GetDouble() < 90) break;
+                if (soughtAt == null)
+                {
+                    // Only this private off-screen renderer. Exercise rate and a cold seek beyond the buffer.
+                    await web.ExecuteScriptAsync("const probeVideo = document.querySelector('video'); " +
+                        "probeVideo.playbackRate = 1.5; probeVideo.currentTime = 73;");
+                    soughtAt = timer.Elapsed.TotalSeconds;
+                }
+                else if (seconds > 86 && timer.Elapsed.TotalSeconds - soughtAt > 9) break;
+            }
+            if (sample.TryGetProperty("failure", out _) && timer.Elapsed.TotalSeconds > 6) break;
+        }
+        if (!captured) await Capture();
+        await File.WriteAllTextAsync(Path.ChangeExtension(path, ".json"), JsonSerializer.Serialize(samples), ct);
+        return captured && samples.Count > 1 && samples[^1].GetProperty("playing").GetBoolean() &&
+            timer.Elapsed.TotalSeconds - playingSince >= 9 &&
+            samples[^1].GetProperty("local").GetBoolean() && !samples[^1].GetProperty("overflow").GetBoolean() &&
+            samples[^1].GetProperty("frames").GetInt32() > 20 &&
+            samples[^1].GetProperty("time").GetDouble() - samples[0].GetProperty("time").GetDouble() > 3 &&
+            (soughtAt == null || samples[^1].GetProperty("time").GetDouble() > 86);
+    }
+
     public static async Task<bool> RunAsync(Form window, CoreWebView2 web, string path, CancellationToken ct)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

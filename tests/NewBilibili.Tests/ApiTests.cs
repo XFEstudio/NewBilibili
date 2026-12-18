@@ -137,7 +137,9 @@ public sealed class ApiTests
         var page = await new BiliApi(client).GetVideosAsync("history", "archive:10:5678", null, 0, default);
         Assert.Equal("pgc:8:1234", page.Next);
         Assert.EndsWith("&business=archive&max=10&view_at=5678", Assert.Single(handler.Requests).Path);
-        var video = Assert.Single(page.Items);
+        Assert.Equal(2, page.Items.Count);
+        Assert.Equal(22, page.Items[1].EpId);
+        var video = page.Items[0];
         Assert.Equal(4, video.Part);
         Assert.Equal(120, video.Progress);
     }

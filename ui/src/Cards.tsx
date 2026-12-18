@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
-import { Ban, Check, CircleMinus, Clock3, Copy, Ellipsis, ExternalLink, ImageOff, ListVideo, SquarePlay, UserRound } from 'lucide-react'
+import { Ban, Check, CircleMinus, Clock3, Copy, Ellipsis, ImageOff, ListVideo, SquarePlay, UserRound } from 'lucide-react'
 import { useSession } from './context'
+import { rememberVideos } from './exploreHistory'
 import type { Video } from './types'
 import { age, duration, formatCount, playbackUrl, spaceUrl, thumbnail, videoUrl } from './utils'
 
@@ -23,7 +24,7 @@ function Cover({url}: {url: string}) {
 type CardProps = { video: Video; rank?: number; onRemove?: (bvid: string) => void; home?: boolean }
 
 function VideoCard({video: v, rank, onRemove, home}: CardProps) {
-  const {open, later, setLater, prefs, save, notify} = useSession()
+  const {open, later, setLater, prefs, save, notify, profile} = useSession()
   const [point, setPoint] = useState<{left: number; top: number}>()
   const menu = useRef<HTMLDivElement>(null)
   const hasLater = !!onRemove || later.has(v.bvid)
@@ -51,6 +52,10 @@ function VideoCard({video: v, rank, onRemove, home}: CardProps) {
     const y = isContext ? e.clientY : rect.bottom + 4
     setPoint({left: Math.min(x, window.innerWidth - 210), top: Math.min(y, window.innerHeight - 250)})
   }
+  function showCreator() {
+    rememberVideos(profile, [v])
+    open(spaceUrl(v.mid))
+  }
   const play = () => open(playbackUrl(v))
   async function toggleLater() {
     const ok = await setLater(v.bvid, !hasLater)
@@ -72,15 +77,15 @@ function VideoCard({video: v, rank, onRemove, home}: CardProps) {
         {!!v.progress && v.progress > 0 && v.duration > 0 &&
           <span className="progress" style={{width: Math.min(100, 100*v.progress/v.duration) + '%'}} />}
       </button>
-      <button className="later" onClick={toggleLater} title={hasLater ? '移出稍后再看' : '添加至稍后再看'}>
+      {!v.epId && <button className="later" onClick={toggleLater} title={hasLater ? '移出稍后再看' : '添加至稍后再看'}>
         {hasLater ? <Check size={18}/> : <Clock3 size={18}/>}
-      </button>
+      </button>}
     </div>
     <div className="card-body">
       <button onClick={play} className="video-title" title={v.title}><span>{v.title}</span></button>
       <div className="card-bottom">
-        <button className="author" title={v.author} onClick={() => open(spaceUrl(v.mid))}>
-          {v.avatar ? <Avatar key={v.avatar} url={v.avatar} name={v.author} /> : <span className="up-badge">UP</span>}
+        <button className="author" title={v.author} onClick={v.epId ? play : showCreator}>
+          {v.epId ? <ListVideo size={15}/> : v.avatar ? <Avatar key={v.avatar} url={v.avatar} name={v.author} /> : <span className="up-badge">UP</span>}
           <span className="truncate">{v.author}</span>
         </button>
         {!!v.published && <span className="published">·&nbsp; {age(v.published)}</span>}
@@ -88,11 +93,10 @@ function VideoCard({video: v, rank, onRemove, home}: CardProps) {
       </div>
     </div>
     {point && <div className="popup card-menu" ref={menu} style={point} onClick={() => setPoint(undefined)}>
-      <button onClick={toggleLater}><Clock3/>{hasLater ? '移出稍后再看' : '添加至稍后再看'}</button>
-      <button onClick={() => open(spaceUrl(v.mid))}><UserRound/>查看 UP 主</button>
-      <button onClick={() => navigator.clipboard.writeText(videoUrl(v.bvid)).then(
+      {!v.epId && <button onClick={toggleLater}><Clock3/>{hasLater ? '移出稍后再看' : '添加至稍后再看'}</button>}
+      {!v.epId && <button onClick={showCreator}><UserRound/>查看 UP 主</button>}
+      <button onClick={() => navigator.clipboard.writeText(v.epId ? playbackUrl(v) : videoUrl(v.bvid)).then(
         () => notify('已复制视频链接'), () => notify('无法访问剪贴板'))}><Copy/>复制链接</button>
-      <button onClick={() => open(playbackUrl(v), true)}><ExternalLink/>在浏览器打开</button>
       {home && <>
         <hr/>
         <button onClick={() => {
@@ -111,9 +115,11 @@ function VideoCard({video: v, rank, onRemove, home}: CardProps) {
 export function Cards({videos, ranking, home, onRemove}: {
   videos: Video[]; ranking?: boolean; home?: boolean; onRemove?: (id: string) => void
 }) {
+  const {profile} = useSession()
+  useEffect(() => rememberVideos(profile, videos), [profile, videos])
   return <div className="cards">
     {videos.map((video, i) =>
-      <VideoCard key={video.bvid} video={video} rank={ranking ? i+1 : undefined} home={home} onRemove={onRemove} />)}
+      <VideoCard key={video.epId ?? video.bvid} video={video} rank={ranking ? i+1 : undefined} home={home} onRemove={onRemove} />)}
   </div>
 }
 

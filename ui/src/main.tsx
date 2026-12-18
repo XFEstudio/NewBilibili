@@ -11,16 +11,20 @@ import { SessionContext } from './context'
 import { Settings } from './preferences'
 import { LoginDialog } from './LoginDialog'
 import type { Profile } from './types'
-import { parseVideo, readPrefs, spaceUrl, type Prefs } from './utils'
-import { Collection, Home, names, type Library } from './Views'
+import { readPrefs, spaceUrl, type Prefs } from './utils'
+import { Collection, Home, names } from './Views'
+import { Explore } from './Explore'
+import { Watch } from './Watch'
+import { localRoute, type PageName, type Route } from './routes'
 import logo from './logo.svg'
 import './styles.css'
 
-type PageName = Library | 'home' | 'settings'
-type Route = { page: PageName; query: string }
-const first: Route = {page: location.hash === '#settings' ? 'settings' : 'home', query: ''}
+const first: Route = location.hash === '#settings' ? {page: 'settings', query: ''} :
+  localRoute(location.hash.slice(1)) ?? {page: 'home', query: ''}
 const guest: Profile = { loggedIn: false, name: '', avatar: '', level: 0, mid: 0 }
-const pages: Record<PageName, string> = {...names, home: '首页推荐', settings: '偏好设置'}
+const pages: Record<PageName, string> = {...names, home: '首页推荐', settings: '偏好设置', watch: '播放',
+  live: '直播', bangumi: '番剧影视', space: '个人空间', messages: '消息中心', account: '账号管理',
+  season: '选集', room: '直播间', upsearch: '搜索 UP 主'}
 const mainNav: [PageName, LucideIcon][] = [['home', House], ['following', Heart], ['popular', Flame], ['rank', Trophy]]
 const personalNav: [PageName, LucideIcon][] = [['later', Clock3], ['history', History], ['favorites', Star], ['creators', UsersRound]]
 
@@ -46,6 +50,7 @@ function WindowButtons() {
 function App() {
   const [profile, setProfile] = useState<Profile>()
   const [error, setError] = useState('')
+  const navigation = useRef({routes: [first], index: 0})
   const seq = useRef(0)
   const load = useCallback(() => {
     const id = ++seq.current
@@ -66,10 +71,12 @@ function App() {
     return off
   }, [load])
   if (!profile) return <div className="splash"><WindowButtons/><img src={logo} alt="NewBilibili"/><LoaderCircle className="spin"/></div>
-  return <Desktop key={profile.mid} profile={profile} error={error} retry={load} />
+  return <Desktop key={profile.mid} navigation={navigation} profile={profile} error={error} retry={load} />
 }
 
-function Desktop({profile, error, retry}: {profile: Profile; error: string; retry: () => void}) {
+function Desktop({profile, error, retry, navigation}: {
+  navigation: React.RefObject<{routes: Route[]; index: number}>
+  profile: Profile; error: string; retry: () => void}) {
   const key = 'preferences.' + profile.mid
   const [prefs, setPrefs] = useState<Prefs>(() => {
     const values = readPrefs(key)
@@ -78,9 +85,11 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
   })
   const [dark, setDark] = useState(() => localStorage.getItem('dark') === 'true')
   const [compact, setCompact] = useState(() => localStorage.getItem('compact') === 'true')
-  const [routes, setRoutes] = useState([first])
-  const [index, setIndex] = useState(0)
+  const [watchCompact, setWatchCompact] = useState(true)
+  const [routes, setRoutes] = useState(navigation.current.routes)
+  const [index, setIndex] = useState(navigation.current.index)
   const {page, query} = routes[index]
+  const railCompact = page === 'watch' ? watchCompact : compact
   const [search, setSearch] = useState('')
   const [profileMenu, setProfileMenu] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
@@ -114,7 +123,7 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
       if (!account.current?.contains(e.target as Node)) setProfileMenu(false)
     }
     function shortcuts(e: KeyboardEvent) {
-      if (document.querySelector('.login-dialog[open]')) return
+      if (document.querySelector('dialog[open]') || document.fullscreenElement) return
       if (e.key === 'Escape') {
         setProfileMenu(false)
         input.current?.blur()
@@ -136,9 +145,10 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
 
   useLayoutEffect(() => {
     if (main.current) main.current.scrollTop = page === 'home' ? homeScroll.current : 0
-    setSearch(query)
+    navigation.current = {routes, index}
+    setSearch(page === 'search' || page === 'upsearch' ? query : '')
     setProfileMenu(false)
-  }, [index, page, query])
+  }, [index, page, query, routes, navigation])
   function go(next: PageName, term = '') {
     if (page === next && query === term) {
       main.current?.scrollTo({top: 0, behavior: 'smooth'})
@@ -150,7 +160,11 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
   }
   const save = (values: Partial<Prefs>) => setPrefs(p => ({...p, ...values}))
   const showError = (e: Error) => notify(e.message)
-  const open = (url: string, external = false) => { void api.open(url, external).catch(showError) }
+  function open(url: string) {
+    const route = localRoute(url)
+    if (!route) { notify('暂不支持该内容'); return }
+    go(route.page, route.query)
+  }
   const login = () => setLoginOpen(true)
   async function setLater(bvid: string, add: boolean) {
     if (!profile.loggedIn) { login(); return false }
@@ -178,16 +192,29 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
     </button>
   }
 
+  const currentView = () => {
+    const id = page + ':' + query
+    switch (page) {
+      case 'home': return null
+      case 'settings': return <Settings {...{prefs, save}}/>
+      case 'watch': return <Watch key={id} query={query}/>
+      case 'live': case 'room': case 'bangumi': case 'space': case 'season':
+      case 'messages': case 'account': case 'upsearch':
+        return <Explore key={id} page={page} query={query}/>
+      default: return <Collection key={id} source={page} query={query}/>
+    }
+  }
+
   return <SessionContext.Provider value={{profile, prefs, save, login, open, notify, later, setLater}}>
-    <div className={'desktop' + (compact ? ' compact' : '')}>
+    <div className={'desktop' + (railCompact ? ' compact' : '')}>
       <aside>
         <button className="brand" onClick={() => go('home')} title="NewBilibili">
           <img src={logo} alt=""/><strong>NewBilibili</strong>
         </button>
         <nav>
           {mainNav.map(navButton)}
-          <button className="nav-item" title="直播" onClick={() => open('https://live.bilibili.com/')}><Radio/><span>直播</span></button>
-          <button className="nav-item" title="番剧影视" onClick={() => open('https://www.bilibili.com/bangumi/')}><Clapperboard/><span>番剧影视</span></button>
+          {navButton(['live', Radio])}
+          {navButton(['bangumi', Clapperboard])}
           <div className="rule" />
           <div className="nav-label">我的</div>
           {personalNav.map(navButton)}
@@ -199,8 +226,8 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
       <div className="workspace">
         <header className="titlebar">
           <div className="controls">
-            <button className="icon collapse" onClick={() => setCompact(!compact)} title={compact ? '展开侧边栏' : '收起侧边栏'}>
-              {compact ? <Menu/> : <PanelLeftClose/>}
+            <button className="icon collapse" onClick={() => (page === 'watch' ? setWatchCompact : setCompact)(!railCompact)} title={railCompact ? '展开侧边栏' : '收起侧边栏'}>
+              {railCompact ? <Menu/> : <PanelLeftClose/>}
             </button>
             <button className="icon" disabled={!index} onClick={() => setIndex(index - 1)} title="后退"><ChevronLeft/></button>
             <button className="icon" disabled={index + 1 === routes.length} onClick={() => setIndex(index + 1)} title="前进"><ChevronRight/></button>
@@ -210,8 +237,8 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
             const term = search.trim()
             if (!term) { input.current?.focus(); return }
             input.current?.blur()
-            const video = parseVideo(term)
-            if (video) open(video)
+            const route = localRoute(term)
+            if (route) go(route.page, route.query)
             else go('search', term)
           }}>
             <button title="搜索"><Search size={19}/></button>
@@ -247,8 +274,7 @@ function Desktop({profile, error, retry}: {profile: Profile; error: string; retr
           setScrolled(top > 480)
         }}>
           <Home visible={page === 'home'} />
-          {page === 'settings' ? <Settings {...{prefs, save}}/> :
-            page !== 'home' && <Collection key={page + ':' + query} source={page} query={query}/>}
+          {currentView()}
         </main>
         {isScrolled && <button className="up" title="回到顶部" onClick={() => main.current?.scrollTo({top: 0, behavior: 'smooth'})}><ArrowUp/></button>}
         {toast && <div className="toast" role="status">{toast}</div>}
