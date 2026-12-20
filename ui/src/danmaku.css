@@ -61,7 +61,7 @@
   position: absolute;
   bottom: calc(100% + 8px);
   left: 0;
-  width: min(314px, 100%);
+  width: 314px;
   max-height: 55vh;
   overflow-y: auto;
   z-index: 16;
@@ -76,7 +76,7 @@
 .dm-options strong { color: var(--ink); font-size: 14px; }
 .dm-options label, .dm-choices, .dm-colors { gap: 8px; margin-top: 13px; }
 .dm-options input[type=range] { flex: 1; min-width: 0; }
-.dm-options.dm-display { width: min(344px,100%); max-height: min(410px,calc(100vh - 164px)); overscroll-behavior: contain; }
+.dm-options.dm-display { overscroll-behavior: contain; }
 .dm-heading { display: flex; justify-content: space-between; align-items: center; }
 .dm-heading button { color: var(--muted); font-size: 12px; }
 .dm-heading button:hover { color: var(--accent); }

@@ -224,6 +224,77 @@ public sealed class PlaybackTests
     }
 
     [Fact]
+    public async Task MainAndNestedCommentLikesPreserveTheReplyIdAndUseExplicitActions()
+    {
+        const string root = "987654321123456789";
+        const string child = "987654321123456790";
+        var content = new { message = "test" };
+        var stub = new Stub(Response(new { replies = new[] {
+            new { rpid_str = root, content, action = 1, replies = new[] { new { rpid_str = child, content, action = 0 } } }
+        } }), Ok, Ok);
+        using var http = new HttpClient(stub);
+        var api = new PlaybackApi(http);
+        var comment = Assert.Single((await api.GetCommentsAsync(44, 1, default)).Items);
+        Assert.True(comment.Liked);
+        Assert.False(Assert.Single(comment.Preview).Liked);
+        await api.SetCommentLikeAsync(44, root, false, "token", default);
+        await api.SetCommentLikeAsync(44, child, true, "token", default);
+        Assert.Throws<InvalidOperationException>(() => { _ = api.SetCommentLikeAsync(44, "5&action=1", true, "token", default); });
+        Assert.Equal(3, stub.Requests.Count);
+        Assert.All(stub.Requests.Skip(1), r => {
+            Assert.Equal(HttpMethod.Post, r.Method);
+            Assert.Equal("/x/v2/reply/action", r.Path);
+            Assert.Contains("csrf=token", r.Form);
+        });
+        Assert.Contains($"type=1&oid=44&rpid={root}&action=0", stub.Requests[1].Form);
+        Assert.Contains($"type=1&oid=44&rpid={child}&action=1", stub.Requests[2].Form);
+    }
+
+    [Fact]
+    public async Task PicturesAndEmotesPreserveGifSourcesAndRejectForeignHosts()
+    {
+        var pictures = new[] { new { img_src = "//i1.hdslb.com/comment.gif" }, new { img_src = "https://example.com/a.png" } };
+        var content = new { pictures, emote = new Dictionary<string, object> { ["[星]"] = new { url = "http://i1.hdslb.com/e.gif" } } };
+        using var http = new HttpClient(new Stub(Response(new { replies = new[] { new { rpid = 1, content } } })));
+        var comment = Assert.Single((await new PlaybackApi(http).GetCommentsAsync(44, 1, default)).Items);
+        Assert.Equal("[图片]", comment.Text);
+        Assert.Equal("https://i1.hdslb.com/comment.gif", Assert.Single(comment.Images!));
+        Assert.Equal("https://i1.hdslb.com/e.gif", comment.Emotes!["[星]"]);
+    }
+
+    [Fact]
+    public async Task ContentReportsUseSeparateTargetsAndNeverRepeatWrites()
+    {
+        var reasons = new[] { new { reason = 1, reason_text = "原因", scene_list = new[] { new { scene = 4 } } } };
+        var stub = new Stub(Response(new { reason_list = reasons, tag_version = 2 }), Ok, Ok, Ok, Ok, "invalid");
+        using var http = new HttpClient(stub);
+        var api = new PlaybackApi(http);
+        var option = Assert.Single(await api.ReportReasonsAsync("postAuthor", default));
+        Assert.Equal(2, option.Version);
+        const string target = "987654321123456789";
+        Task<bool> Send(string kind, int reason = 1) =>
+            api.SubmitReportAsync(kind, 12, 23, 34, target, reason, 2, null, "token", default);
+        await Send("comment");
+        await Send("danmaku");
+        await Send("postAuthor");
+        await Send("video");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Send("user"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Send("danmaku", 25));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Send("comment", 0));
+        Assert.Equal(6, stub.Requests.Count);
+        Assert.All(stub.Requests.Skip(1), r => {
+            Assert.Equal(HttpMethod.Post, r.Method);
+            Assert.Contains("csrf=token", r.Form);
+        });
+        Assert.Equal("/x/v2/reply/report", stub.Requests[1].Path);
+        Assert.Contains($"oid=12&rpid={target}", stub.Requests[1].Form);
+        Assert.Contains($"cid=23&dmid={target}", stub.Requests[2].Form);
+        Assert.Contains("mid=34&reason=1&scene=4&tag_version=2", stub.Requests[3].Form);
+        Assert.Contains("aid=12&tid=1", stub.Requests[4].Form);
+        Assert.Contains("scene=1", stub.Requests[5].Form);
+    }
+
+    [Fact]
     public async Task QuoteLookupRejectsDeletedOrUnrelatedComments()
     {
         var found = Response(new { root = new { rpid = 10, oid = 44, root = 9, parent = 9, content = new { message = "原文" } } });

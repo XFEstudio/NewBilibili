@@ -1,5 +1,8 @@
-import { useRef, useState } from 'react'
+import { createContext, useContext, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, CornerUpLeft, Quote } from 'lucide-react'
+import { ReactionIcon } from './ReactionIcons'
+import { ReportButton } from './Report'
+import { Photos, RichText } from './Photos'
 import { request } from './bridge'
 import { Avatar } from './Cards'
 import { commentSubmission, commentText, quoteDraft, replyPrefix, type ReplyTarget, type VideoComment } from './commentText'
@@ -31,7 +34,7 @@ function useCommentPages(aid: number, root?: string) {
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
-  return {rows, end: <PageEnd busy={busy} more={!!cursor} progress={cursor} load={load} retry={load} error={error}/>}
+  return {rows, more: !!cursor, end: <PageEnd busy={busy} more={!!cursor} progress={cursor} load={load} retry={load} error={error}/>}
 }
 
 function Editor({aid, target, quote, close}: {
@@ -105,12 +108,19 @@ function ParentQuote({aid, root, parent, name, source}: {
     title={source ? '定位到原评论' : error ? '重试' : '查看原评论'}>{content}</button>
 }
 
+type Reaction = {liked: boolean; likes: number; busy?: boolean}
+const CommentLikes = createContext<{states: Record<string, Reaction>; toggle: (comment: VideoComment) => void}>({
+  states: {}, toggle: () => {}
+})
+
 function CommentItem({aid, root, comment, visible, onEditing}: {
   aid: number; root: string; comment: VideoComment; visible?: Map<string, VideoComment>
   onEditing?: (item: VideoComment, active: boolean) => void
 }) {
   const {open, login, profile} = useSession()
   const [editing, setEditing] = useState<'reply' | 'quote'>()
+  const {states, toggle} = useContext(CommentLikes)
+  const {liked, likes, busy} = states[comment.id] ?? {liked: !!comment.liked, likes: comment.likes}
   const {parent, name, body} = commentText(comment, root)
   function edit(mode?: 'reply' | 'quote') {
     if (mode && !profile.loggedIn) return login()
@@ -122,12 +132,16 @@ function CommentItem({aid, root, comment, visible, onEditing}: {
       <Avatar url={comment.avatar} name={comment.name}/><span className="truncate">{comment.name}</span>
     </button>
     {parent && <ParentQuote aid={aid} root={root} parent={parent} name={name} source={visible?.get(parent)}/>}
-    <p>{body}</p>
+    {(!comment.images?.length || body !== '[图片]') && <p><RichText text={body} emotes={comment.emotes}/></p>}
+    {!!comment.images?.length && <Photos images={comment.images} label="评论图片"/>}
     <div className="comment-actions">
-      <small>{age(comment.time)} · {formatCount(comment.likes)} 赞</small>
+      <small>{age(comment.time)}</small>
+      <button title={liked ? '取消点赞' : '点赞'} aria-pressed={!!liked} className="comment-like" disabled={busy}
+        onClick={() => toggle(comment)}><ReactionIcon kind="like"/>{likes ? formatCount(likes) : '赞'}</button>
       {!editing && <>
         <button onClick={() => edit('reply')}>回复</button>
         <button onClick={() => edit('quote')}><Quote size={13}/>引用</button>
+        {comment.mid !== profile.mid && <ReportButton target={{source:'comment', aid, commentId:comment.id, label:comment.name + ' · ' + body}}/>}
       </>}
     </div>
     {editing && <Editor aid={aid} target={{root, comment}} quote={editing === 'quote'} close={() => edit()}/>}
@@ -137,8 +151,11 @@ function CommentItem({aid, root, comment, visible, onEditing}: {
 function Replies({aid, comment}: {aid: number; comment: VideoComment}) {
   const [expanded, setExpanded] = useState(false)
   const [editing, setEditing] = useState<VideoComment[]>([])
-  const {rows, end} = useCommentPages(aid, comment.id)
-  const list = expanded ? rows : comment.preview?.slice(0, 2) ?? []
+  const {rows, end, more} = useCommentPages(aid, comment.id)
+  const preview = comment.preview?.slice(0, 2) ?? []
+  const count = comment.replyCount ?? preview.length
+  const auto = count <= 2 && preview.length < count
+  const list = (expanded || auto) && rows.length ? rows : preview
   const visible = new Map(list.map(item => [item.id, item]))
   // A hot preview may not be on the first chronological page. Keep open editors
   // mounted while expanding or collapsing, including drafts awaiting a response.
@@ -146,30 +163,48 @@ function Replies({aid, comment}: {aid: number; comment: VideoComment}) {
   function onEditing(item: VideoComment, active: boolean) {
     setEditing(items => active ? [...items, item] : items.filter(row => row.id !== item.id))
   }
-  const count = comment.replyCount ?? list.length
   return <div className="comment-replies">
-    <button className="reply-toggle" aria-expanded={expanded} onClick={event => {
+    {Array.from(visible.values(), item => <CommentItem key={item.id} aid={aid} root={comment.id} comment={item}
+      visible={visible} onEditing={onEditing}/>)}
+    {(expanded || auto) && more && end}
+    {count > 2 && (expanded || count > visible.size) && <button className="reply-toggle" aria-expanded={expanded} onClick={event => {
       if (expanded) event.currentTarget.parentElement?.scrollIntoView({block: 'start'})
       setExpanded(!expanded)
     }}>
       {expanded ? <><ChevronUp size={15}/>收起回复</> : <><ChevronDown size={15}/>查看全部 {count} 条回复</>}
-    </button>
-    {Array.from(visible.values(), item => <CommentItem key={item.id} aid={aid} root={comment.id} comment={item}
-      visible={visible} onEditing={onEditing}/>)}
-    {expanded && end}
+    </button>}
   </div>
 }
 
 function CommentList({aid}: {aid: number}) {
   const {rows, end} = useCommentPages(aid)
-  return <>
+  const {profile, login, notify} = useSession()
+  const [states, setStates] = useState<Record<string, Reaction>>({})
+  const pending = useRef(new Set<string>())
+  async function toggle(comment: VideoComment) {
+    if (!profile.loggedIn) return login()
+    const {id} = comment
+    if (pending.current.has(id)) return
+    pending.current.add(id)
+    const prev = states[id] ?? {liked: !!comment.liked, likes: comment.likes}
+    const update = (value: Reaction) => setStates(old => ({...old, [id]:value}))
+    update({...prev, busy:true})
+    try {
+      await request('commentLike', {aid, commentId:id, add:!prev.liked})
+      update({liked:!prev.liked, likes:Math.max(0, prev.likes + (prev.liked ? -1 : 1))})
+    } catch (error) {
+      update(prev)
+      notify((error as Error).message)
+    } finally { pending.current.delete(id) }
+  }
+  return <CommentLikes.Provider value={{states, toggle}}>
     <Editor aid={aid}/>
     {rows.map(comment => <article key={comment.id} className="comment-thread">
       <CommentItem aid={aid} root={comment.id} comment={comment}/>
       {!!(comment.replyCount || comment.preview?.length) && <Replies aid={aid} comment={comment}/>}
     </article>)}
     {end}
-  </>
+  </CommentLikes.Provider>
 }
 
 export function Comments({aid, total}: {aid: number; total: number}) {

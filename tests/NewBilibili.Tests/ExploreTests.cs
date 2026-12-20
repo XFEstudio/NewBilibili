@@ -30,6 +30,46 @@ public sealed class ExploreTests
     }
 
     [Fact]
+    public async Task ListsCollectionsAndSeriesAndResolvesVideoPages()
+    {
+        var video = new { bvid = "BV1234567890", title = "作品", pic = "//i1.hdslb.com/1.jpg", duration = 202, stat = new { view = 89 } };
+        var archives = new[] { video };
+        var index = new Stub(Ok(new { items_lists = new {
+            page = new { total = 21 },
+            seasons_list = new[] { new { meta = new { mid = 44, season_id = 1, title = "合集", total = 6 }, archives } },
+            series_list = new[] { new { meta = new { mid = 44, series_id = 1, name = "系列", total = 7 }, archives } }
+        }}));
+        var result = await Read(index, "collections", 44);
+        Assert.Equal("2", result.GetProperty("Next").GetString());
+        Assert.Equal("合集", result.GetProperty("Items")[0].GetProperty("Title").GetString());
+        Assert.Equal("系列", result.GetProperty("Items")[1].GetProperty("Title").GetString());
+        Assert.Contains("mid=44&page_num=1", index.Requests[0].Uri.Query);
+        foreach (var kind in new[] { "collection", "series" })
+        {
+            var stub = new Stub(Ok(new { archives, page = new { total = 63 } }));
+            var page = await Read(stub, kind, 44, "2", "1");
+            Assert.Equal("3", page.GetProperty("Next").GetString());
+            Assert.Contains(kind == "series" ? "series_id=1&pn=2" : "season_id=1&page_num=2", stub.Requests[0].Uri.Query);
+            Assert.Equal(video.bvid, page.GetProperty("Items")[0].GetProperty("Bvid").GetString());
+            await Assert.ThrowsAsync<ArgumentException>(() => Read(new Stub(), kind, 44, "1", "3&mid=5"));
+        }
+    }
+
+    [Fact]
+    public async Task SpaceTimelineReadsWordsRichTextAndEmoji()
+    {
+        var author = new { mid = 44, name = "UP" };
+        var nodes = new object[] { new { text = "早安" }, new { orig_text = "[星星]", emoji = new { icon_url = "//i0.hdslb.com/star.gif" } } };
+        var post = new { type = "DYNAMIC_TYPE_WORD", id_str = "1234567890123456789",
+            modules = new { module_author = author, module_dynamic = new { desc = new { rich_text_nodes = nodes } } } };
+        var stub = new Stub(Ok(new { items = new[] { post } }));
+        var row = (await Read(stub, "spacePosts", 44)).GetProperty("Items")[0];
+        Assert.Equal("早安[星星]", row.GetProperty("Text").GetString());
+        Assert.Equal("https://i0.hdslb.com/star.gif", row.GetProperty("Emotes").GetProperty("[星星]").GetString());
+        Assert.Contains("feed/space?host_mid=44", stub.Requests[0].Uri.PathAndQuery);
+    }
+
+    [Fact]
     public async Task LiveOnlyIncludesRealRoomsAndDiscardsTrackingUrls()
     {
         static object Room(int roomid, bool ad = false) =>

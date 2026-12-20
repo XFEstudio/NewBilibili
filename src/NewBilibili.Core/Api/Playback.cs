@@ -6,8 +6,8 @@ namespace NewBilibili.Core.Api;
 
 public sealed record PlaybackPart(long Cid, int Part, string Title, int Duration, long EpId, string Bvid, long Aid);
 public sealed record PlaybackDetails(Video Video, long Aid, string Description, long Likes, long Favorites,
-    long Replies, PlaybackPart[] Parts, long EpId);
-public sealed record VideoActions(bool Liked, bool Favorited);
+    long Replies, PlaybackPart[] Parts, long EpId, long Coins = 0);
+public sealed record VideoActions(bool Liked, bool Favorited, int Coins = 0);
 public sealed record FavoriteFolder(long Id, string Title, int Count, bool Selected);
 
 /// <summary>Only fixed API routes receive account cookies. Media requests belong to the player.</summary>
@@ -46,7 +46,7 @@ public sealed partial class PlaybackApi(HttpClient http)
         }
         var stat = data.Field("stat");
         return new PlaybackDetails(video, aid, data.Text("desc"), stat.Count("like") ?? 0,
-            stat.Count("favorite") ?? 0, stat.Count("reply") ?? 0, parts, 0);
+            stat.Count("favorite") ?? 0, stat.Count("reply") ?? 0, parts, 0, stat.Count("coin") ?? 0);
     }
 
     private async Task<PlaybackDetails> EpisodeAsync(long epId, CancellationToken ct)
@@ -78,7 +78,7 @@ public sealed partial class PlaybackApi(HttpClient http)
             current.Duration, stat.Count("views"), stat.Count("danmakus"), episode.Number("pub_time"),
             Avatar: owner.Image("avatar"));
         return new PlaybackDetails(video, current.Aid, data.Text("evaluate"), stat.Count("likes") ?? 0,
-            stat.Count("favorites") ?? 0, stat.Count("reply") ?? 0, parts, epId);
+            stat.Count("favorites") ?? 0, stat.Count("reply") ?? 0, parts, epId, stat.Count("coins") ?? 0);
     }
 
     public async Task<Video[]> GetRelatedAsync(string bvid, CancellationToken ct)
@@ -94,7 +94,7 @@ public sealed partial class PlaybackApi(HttpClient http)
     public async Task<VideoActions> GetActionsAsync(long aid, CancellationToken ct)
     {
         var data = await ReadAsync($"x/web-interface/archive/relation?aid={Id(aid)}", ct);
-        return new VideoActions(data.Flag("like"), data.Flag("favorite"));
+        return new VideoActions(data.Flag("like"), data.Flag("favorite"), data.Integer("coin") ?? 0);
     }
 
     public async Task<FavoriteFolder[]> GetFavoriteFoldersAsync(long mid, long aid, CancellationToken ct)
@@ -178,6 +178,9 @@ public sealed partial class PlaybackApi(HttpClient http)
                 case -404: throw new InvalidOperationException("视频不存在或已下架");
                 case 12002 or 12052: throw new InvalidOperationException("评论区已关闭");
                 case 12006: throw new InvalidOperationException("原评论已删除或不可见");
+                case 12008 or 36204: throw new InvalidOperationException("已举报过此内容");
+                case 12019: throw new InvalidOperationException("举报过于频繁，请稍后再试");
+                case 36201: throw new InvalidOperationException("弹幕已删除或不可见");
                 case 12015: throw new InvalidOperationException("发送评论需要验证码，暂时无法发送");
                 case 12051: throw new InvalidOperationException("请勿重复发送评论");
                 case null: throw new InvalidOperationException(failure);

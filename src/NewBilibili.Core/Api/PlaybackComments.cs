@@ -6,7 +6,8 @@ namespace NewBilibili.Core.Api;
 // Reply IDs can exceed JavaScript's safe integer range. Keep the parent link as well
 // as the thread root: the flat reply list can contain conversations of any depth.
 public sealed record VideoComment(long Mid, string Name, string Avatar, string Text, long Likes, long Time,
-    string Id, string? Parent, int ReplyCount, VideoComment[] Preview);
+    string Id, string? Parent, int ReplyCount, VideoComment[] Preview, bool Liked = false,
+    string[]? Images = null, Dictionary<string, string>? Emotes = null);
 
 public sealed partial class PlaybackApi
 {
@@ -57,6 +58,13 @@ public sealed partial class PlaybackApi
     {
         var id = Link(row, "rpid");
         var content = row.Field("content");
+        var images = Rows(content, "pictures").Select(p => p.Image("img_src") is { Length: > 0 } src ? src : p.Image("url"))
+            .Where(url => url.Length > 0).Distinct().Take(18).ToArray();
+        var emotes = new Dictionary<string, string>();
+        var emoji = content.Field("emote");
+        if (emoji.ValueKind == JsonValueKind.Object)
+            foreach (var pair in emoji.EnumerateObject())
+                if (pair.Value.Image("url") is { Length: > 0 } url) emotes[pair.Name] = url;
         var message = content.Text("message");
         if (message.Length == 0 && Rows(content, "pictures").Length > 0) message = "[图片]";
         if (id == null || id == root || message.Length == 0 || Link(row, "root") is { } thread && thread != root)
@@ -69,7 +77,16 @@ public sealed partial class PlaybackApi
         return new VideoComment(row.Number("mid") ?? member.Number("mid") ?? 0,
             member.Text("uname") is { Length: > 0 } name ? name : "匿名用户", member.Image("avatar"),
             message, row.Count("like") ?? 0, row.Number("ctime") ?? 0, id,
-            root == null || parent == id ? null : parent ?? root, count, preview);
+            root == null || parent == id ? null : parent ?? root, count, preview, row.Integer("action") == 1,
+            images.Length > 0 ? images : null, emotes.Count > 0 ? emotes : null);
+    }
+
+    public Task<bool> SetCommentLikeAsync(long aid, string commentId, bool add, string csrf, CancellationToken ct)
+    {
+        return WriteAsync("x/v2/reply/action", new()
+        {
+            ["type"] = "1", ["oid"] = Id(aid), ["rpid"] = CommentId(commentId), ["action"] = add ? "1" : "0"
+        }, csrf, ct);
     }
 
     public Task<bool> AddCommentAsync(long aid, string text, string csrf, CancellationToken ct) =>

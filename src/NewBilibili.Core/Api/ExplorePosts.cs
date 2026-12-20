@@ -7,12 +7,13 @@ public sealed partial class ExploreApi
     private sealed record Attachment(string Title, string Cover, string? Bvid = null, long? RoomId = null,
         long? EpisodeId = null, long? SeasonId = null);
     private sealed record Post(string Id, string Name, long Mid, string Avatar, long? Published, string Action,
-        string Text, string[] Images, Attachment? Media, Post? Original);
+        string Text, string[] Images, Attachment? Media, Post? Original, Dictionary<string, string>? Emotes);
 
-    private async Task<Page<Post>> AllPostsAsync(string? cursor, CancellationToken ct)
+    private async Task<Page<Post>> AllPostsAsync(string? cursor, CancellationToken ct, long mid = 0)
     {
         var offset = string.IsNullOrEmpty(cursor) ? "" : "&offset=" + Digits(cursor);
-        var data = await ReadAsync(Api + "x/polymer/web-dynamic/v1/feed/all?type=all" + offset, ct);
+        var path = mid == 0 ? "all?type=all" : $"space?host_mid={mid}";
+        var data = await ReadAsync(Api + "x/polymer/web-dynamic/v1/feed/" + path + offset, ct);
         var posts = data.Rows("items").Select(row => ParsePost(row)).OfType<Post>()
             .DistinctBy(post => post.Id).ToArray();
         var next = data.Text("offset");
@@ -44,13 +45,27 @@ public sealed partial class ExploreApi
                 "DYNAMIC_TYPE_ARTICLE" or "DYNAMIC_TYPE_FORWARD" or "DYNAMIC_TYPE_PGC" or
                 "DYNAMIC_TYPE_LIVE_RCMD" or "DYNAMIC_TYPE_LIVE" or "DYNAMIC_TYPE_OPUS"))
             return null;
-        var body = content.Field("desc").Text("text");
+        var emotes = new Dictionary<string, string>();
+        string Text(JsonElement desc)
+        {
+            var nodes = List(desc, "rich_text_nodes");
+            foreach (var node in nodes)
+            {
+                var emoji = node.Field("emoji");
+                var key = First(node, "text", "orig_text");
+                if (key.Length > 0 && emoji.Image("icon_url") is { Length: > 0 } url) emotes[key] = url;
+            }
+            return desc.Text("text") is { Length: > 0 } text ? text :
+                string.Concat(nodes.Select(node => First(node, "text", "orig_text")));
+        }
+        var body = Text(content.Field("desc"));
         var images = new List<string>();
         Attachment? media = null;
         Post? original = null;
         switch (major.Text("type"))
         {
             case "MAJOR_TYPE_ARCHIVE":
+                if (body.Length == 0) body = archive.Text("desc");
                 if (VideoParser.IsBvid(archive.Text("bvid")))
                     media = new(archive.Text("title"), archive.Image("cover"), Bvid: archive.Text("bvid"));
                 break;
@@ -60,7 +75,7 @@ public sealed partial class ExploreApi
             case "MAJOR_TYPE_OPUS":
             {
                 var opus = major.Field("opus");
-                var summary = opus.Field("summary").Text("text");
+                var summary = Text(opus.Field("summary"));
                 body = Combine(opus.Text("title"), summary.Length > 0 ? summary : body);
                 images.AddRange(List(opus, "pics").Select(img => img.Image("url")));
                 break;
@@ -101,7 +116,7 @@ public sealed partial class ExploreApi
         // PGC accounts can use a season identifier in place of an uploader's MID.
         var mid = author.Text("type") == "AUTHOR_TYPE_PGC" ? 0 : author.Number("mid") ?? 0;
         return new(id, author.Text("name"), mid, author.Image("face"), author.Number("pub_ts"),
-            author.Text("pub_action"), body, pics, media, original);
+            author.Text("pub_action"), body, pics, media, original, emotes.Count > 0 ? emotes : null);
     }
 
     private static string Combine(string title, string body) =>

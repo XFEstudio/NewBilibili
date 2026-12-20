@@ -6,6 +6,9 @@ export interface VideoComment {
   text: string
   time: number
   likes: number
+  liked?: boolean
+  images?: string[]
+  emotes?: Record<string, string>
   parent?: string | null
   replyCount?: number
   preview?: VideoComment[]

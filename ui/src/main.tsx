@@ -1,5 +1,7 @@
+import { Reports } from './Report'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { DesktopDialogs } from './DesktopOptions'
+import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUp, Bell, ChevronLeft, ChevronRight, Clapperboard, Clock3, Flame, Heart,
@@ -315,8 +317,11 @@ function Desktop({profile, error, retry, navigation}: {
           {currentView()}
         </main>
         {isScrolled && <button className="up" title="回到顶部" onClick={() => main.current?.scrollTo({top: 0, behavior: 'smooth'})}><ArrowUp/></button>}
-        {toast && <div className="toast" role="status">{toast}</div>}
+        {toast && (document.fullscreenElement
+          ? createPortal(<div className="toast" role="status">{toast}</div>, document.fullscreenElement)
+          : <div className="toast" role="status">{toast}</div>)}
       </div>
+      <Reports/>
       {loginOpen && <LoginDialog onDismiss={() => setLoginOpen(false)}/>}
     </div>
   </SessionContext.Provider>

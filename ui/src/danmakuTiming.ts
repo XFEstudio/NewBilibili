@@ -1,4 +1,4 @@
-export type Danmaku = { progress: number; mode: number; color: number; text: string; fontSize?: number }
+export type Danmaku = { id?: string; progress: number; mode: number; color: number; text: string; fontSize?: number }
 
 const segmentMs = 360_000
 const fixedMs = 4500

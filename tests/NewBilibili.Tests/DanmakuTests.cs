@@ -36,7 +36,7 @@ public sealed class DanmakuTests
         var handler = new Stub([
             10, 17, 16, 0xac, 0x02, 24, 5, 40, 0xff, 0xff, 0xff, 7, 58, 3, 0xe5, 0xa5, 0xbd, 72, 5,
             10, 5, 24, 7, 58, 1, 65,
-            10, 5, 24, 1, 58, 1, 66,
+            10, 7, 8, 89, 24, 1, 58, 1, 66,
             29, 1, 2, 3, 4
         ]);
         using var client = new HttpClient(handler);
@@ -44,7 +44,7 @@ public sealed class DanmakuTests
         Assert.Equal(HttpMethod.Get, Assert.Single(handler.Requests).Method);
         Assert.Equal("/x/v2/dm/web/seg.so?type=1&oid=44123456789&segment_index=2", handler.Requests[0].Url);
         Assert.Collection(list,
-            item => Assert.Equal(new DanmakuItem(0, 1, 0, "B"), item),
+            item => Assert.Equal(new DanmakuItem(0, 1, 0, "B", Id: "89"), item),
             item => Assert.Equal(new DanmakuItem(300, 5, 0xffffff, "好"), item));
     }
 

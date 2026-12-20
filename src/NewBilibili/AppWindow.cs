@@ -119,10 +119,14 @@ internal sealed partial class AppWindow : Form
                 Close();
                 return;
             }
+            if (_probe == PlaybackProbe.Preview && _capture != null)
+                await web.AddScriptToExecuteOnDocumentCreatedAsync("window.__newbilibiliPreviewProbe = {}");
             web.Navigate(BrowserPolicy.Home);
             if (_capture != null)
             {
-                ExitCode = await SmokeCapture.RunAsync(this, web, _capture, ct) ? 0 : 3;
+                var ready = await SmokeCapture.RunAsync(this, web, _capture, ct);
+                if (_probe == PlaybackProbe.Preview && ready) ready = await SmokeCapture.PreviewAsync(web, _capture, ct);
+                ExitCode = ready ? 0 : 3;
                 Close();
             }
         }

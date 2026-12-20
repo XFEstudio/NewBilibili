@@ -160,7 +160,7 @@ function bufferedEnd(buffer: SourceBuffer, time: number) {
 }
 
 export function attachDash(video: HTMLVideoElement, data: Streams, quality: number, start: number,
-  onQuality: (quality: Track) => void, onFailure: () => void, onRejected: (previous: number, attempted: number) => void) {
+  onQuality: (quality: Track) => void, onFailure: () => void, onRejected: (previous: number, attempted: number) => void, maxAhead = 55) {
   const controller = new AbortController()
   const {signal} = controller
   const media = new MediaSource()
@@ -345,7 +345,7 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
           return
         }
         const ahead = source.segments[next].time - time
-        if (ahead > Math.min(55, 28 * Math.max(1, video.playbackRate))) break
+        if (ahead > Math.min(maxAhead, 28 * Math.max(1, video.playbackRate))) break
         if (time > 36 && buffer.buffered.length && buffer.buffered.start(0) < time - 36) {
           await updated(buffer, () => buffer.remove(0, time - 18))
           continue

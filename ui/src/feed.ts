@@ -3,7 +3,9 @@ import type { Page, Video } from './types'
 export const DEFAULT_RATIO = 75
 export const PAGE_SIZE = 20
 const MAX_PAGES_PER_SOURCE = 4
-const RECENT_LIMIT = PAGE_SIZE * 6
+const RECENT_LIMIT = 4096
+const MAX_AGE = 7 * 86400_000
+const AUTHOR_GAP = 12
 
 export type FeedSource = 'following' | 'discover'
 type FetchPage = (source: FeedSource, cursor: string) => Promise<Page<Video>>
@@ -41,39 +43,49 @@ function newBatch() {
   }
 }
 
-/** Keep discovery history in memory. Only followed video IDs are saved per account. */
+/** Save actual impressions only. Migrate the original list of followed BV IDs. */
 export class FeedHistory {
   private readonly key: string
-  private readonly following = new Set<string>()
-  private readonly discover = new Set<string>()
+  private readonly recent = new Map<string, number>()
   private readonly shown = new Set<string>()
 
   constructor(account: number) {
-    this.key = account > 0 ? 'feed.shown.' + account : ''
-    if (!this.key) return
+    this.key = 'feed.shown.' + account
+    if (this.merge()) this.save()
+  }
+
+  private save() {
+    try { localStorage.setItem(this.key, JSON.stringify([...this.recent])) }
+    catch { /* Session-only deduplication. */ }
+  }
+
+  private merge() {
+    const now = Date.now()
+    let migrate = false
     try {
       const saved = JSON.parse(localStorage.getItem(this.key) ?? '[]')
-      if (Array.isArray(saved)) for (const id of saved.slice(-RECENT_LIMIT)) {
-        if (typeof id === 'string' && /^BV[a-zA-Z0-9]{1,30}$/.test(id)) this.following.add(id)
+      if (Array.isArray(saved)) for (const entry of saved.slice(-RECENT_LIMIT)) {
+        const [id, time] = Array.isArray(entry) ? entry : [entry, now]
+        if (typeof id !== 'string' || !/^BV[a-zA-Z0-9]{1,30}$/.test(id) || !Number.isFinite(time) ||
+          time <= now - MAX_AGE || time > now || time <= (this.recent.get(id) ?? 0)) continue
+        migrate ||= !Array.isArray(entry)
+        this.recent.set(id, time)
       }
-    } catch { /* A missing or unavailable store leaves the in-memory list usable. */ }
+    } catch { /* Use memory if the store is unavailable. */ }
+    for (const [id, time] of this.recent) if (time <= now - MAX_AGE) this.recent.delete(id)
+    return migrate
   }
 
   record(items: Video[]) {
-    let save = false
+    this.merge()
     for (const item of items) {
       if (this.shown.has(item.bvid)) continue
       this.shown.add(item.bvid)
-      const recent = item.followed ? this.following : this.discover
-      recent.delete(item.bvid)
-      recent.add(item.bvid)
-      if (recent.size > RECENT_LIMIT) recent.delete(recent.values().next().value!)
-      if (item.followed) save = true
+      this.recent.delete(item.bvid)
+      this.recent.set(item.bvid, Date.now())
     }
-    if (save && this.key) {
-      try { localStorage.setItem(this.key, JSON.stringify([...this.following])) }
-      catch { /* The current session can still avoid repeats. */ }
-    }
+    while (this.recent.size > RECENT_LIMIT) this.recent.delete(this.recent.keys().next().value!)
+    this.save()
   }
 
   // The page-end observer preloads below the screen. Only count cards that
@@ -111,7 +123,8 @@ export class FeedHistory {
 
   startBatch() {
     this.shown.clear()
-    return [...this.following, ...this.discover]
+    this.merge()
+    return [...this.recent.keys()]
   }
 }
 
@@ -119,7 +132,7 @@ export class FeedHistory {
 // shown creators first, retaining upstream order when there's no history.
 function spread(cards: Card[], previous: Card[]) {
   const last = new Map<number, number>()
-  previous.forEach((v, index) => { if (v.followed && v.mid > 0) last.set(v.mid, index) })
+  previous.forEach((v, index) => { if (v.mid > 0) last.set(v.mid, index) })
   const counts = new Map<number, number>()
   return cards.map(card => {
     const round = counts.get(card.mid) ?? 0
@@ -152,7 +165,7 @@ export class Feed {
   private followingIds: Set<number>
   private batch = newBatch()
   private readonly history?: FeedHistory
-  private seen: Map<string, number>
+  private seen: Set<string>
 
   constructor(fetchPage: FetchPage, options: Options) {
     this.fetchPage = fetchPage
@@ -162,7 +175,7 @@ export class Feed {
     this.followingIds = new Set(options.followingIds)
     this.history = options.history
     // Keep ranking stable while the user scrolls. Impressions change the next batch only.
-    this.seen = new Map(this.history?.startBatch().map((id, i) => [id, i]))
+    this.seen = new Set(this.history?.startBatch())
   }
 
   setRatio(ratio: number) {
@@ -189,7 +202,6 @@ export class Feed {
 
   private pools() {
     const fresh = { following: [] as Card[], discover: [] as Card[] }
-    const repeats = { following: [] as Card[], discover: [] as Card[] }
     const locked = new Map(this.batch.pinned.map((id, i) => [id, i]))
     const pinned: Card[] = []
     for (const video of this.batch.videos.values()) {
@@ -198,22 +210,17 @@ export class Feed {
         (this.batch.authors.has(video.mid) || this.followingIds.has(video.mid))))
       const index = locked.get(video.bvid)
       if (index !== undefined) pinned[index] = { ...video, followed }
-      else {
-        const pool = this.seen.has(video.bvid) ? repeats : fresh
-        pool[followed ? 'following' : 'discover'].push({ ...video, followed })
+      else if (!this.seen.has(video.bvid)) {
+        fresh[followed ? 'following' : 'discover'].push({ ...video, followed })
       }
     }
-    return { fresh, repeats, pinned: pinned.filter(Boolean) }
+    return { fresh, pinned: pinned.filter(Boolean) }
   }
 
   snapshot(): FeedSnapshot {
-    const { fresh, repeats, pinned } = this.pools()
+    const { fresh, pinned } = this.pools()
     const following = spread(fresh.following, pinned)
-    if (repeats.following.length) {
-      repeats.following.sort((a, b) => this.seen.get(a.bvid)! - this.seen.get(b.bvid)!)
-      following.push(...spread(repeats.following, pinned.concat(following)))
-    }
-    const discover = fresh.discover.concat(repeats.discover)
+    const discover = spread(fresh.discover, pinned)
     const { pending } = this.batch
     // Don't expose leftover candidates while a more varied page is still loading.
     const size = pending && pinned.length ? pinned.length : this.batch.size
@@ -222,28 +229,30 @@ export class Feed {
     const quota = (length: number) => Math.round(length * p / 100)
     const items = pinned
     let f = items.filter(item => item.followed).length
-    let nextF = 0, nextD = 0
+    // Apply the same cooldown to both pools, including the previous page's tail.
+    const last = new Map<number, number>()
+    pinned.forEach((v, i) => { if (v.mid) last.set(v.mid, i) })
+    const eligible = (v: Card) => !v.mid || items.length - (last.get(v.mid) ?? -AUTHOR_GAP) >= AUTHOR_GAP
     while (items.length < size) {
-      if (f < quota(items.length + 1)) {
-        if (nextF < following.length) {
-          items.push(following[nextF++])
-          f++
-          continue
-        }
-        // Preserve the mix by shortening the batch when a small follow pool runs out.
-        // An entirely empty follow pool falls back to discovery except at 100%.
-        if (f > 0 || p === 100) break
+      const preferF = f < quota(items.length + 1)
+      if (preferF && !following.length && f > 0) break
+      const first = preferF ? following : discover
+      const second = preferF ? discover : following
+      let pool = first, index = first.findIndex(eligible)
+      if (index < 0 && (preferF ? p < 100 : p > 0)) {
+        pool = second
+        index = second.findIndex(eligible)
       }
-      if (p < 100 && nextD < discover.length) items.push(discover[nextD++])
-      else if (p > 0 && nextF < following.length) {
-        items.push(following[nextF++])
-        f++
-      } else break
+      if (index < 0) break
+      const [card] = pool.splice(index, 1)
+      if (card.mid) last.set(card.mid, items.length)
+      items.push(card)
+      if (card.followed) f++
     }
     const d = items.length - f
-    const moreF = p > 0 && (nextF < following.length || this.batch.following.cursor !== null)
-    const moreD = p < 100 && (nextD < discover.length || this.batch.discover.cursor !== null)
-    const hasMore = moreF || (moreD && (!f || f >= quota(items.length + 1)))
+    const moreF = p > 0 && (following.some(eligible) || this.batch.following.cursor !== null)
+    const moreD = p < 100 && (discover.some(eligible) || this.batch.discover.cursor !== null)
+    const hasMore = moreF || (moreD && (!f || following.length > 0 || f >= quota(items.length + 1)))
     let notice = ''
     if (!pending && d < size - quota(size) && this.batch.discover.failed) {
       notice = f && !d ? '发现视频加载失败，暂时只展示关注投稿。' : '发现视频加载失败，请稍后重试。'
@@ -283,7 +292,7 @@ export class Feed {
   refresh() {
     const recent = this.history?.startBatch() ??
       [...this.seen.keys(), ...this.snapshot().items.map(v => v.bvid)].slice(-RECENT_LIMIT)
-    this.seen = new Map(recent.map((id, i) => [id, i]))
+    this.seen = new Set(recent)
     this.batch = newBatch()
     return this.fill()
   }
@@ -291,30 +300,26 @@ export class Feed {
   private async pull(batch: ReturnType<typeof newBatch>) {
     const remaining = { following: MAX_PAGES_PER_SOURCE, discover: MAX_PAGES_PER_SOURCE }
     const available = (source: FeedSource) => remaining[source] > 0 && batch[source].cursor !== null
-    let lookedAhead = false
     while (batch === this.batch) {
-      const { fresh, repeats, pinned } = this.pools()
+      const { fresh, pinned } = this.pools()
       const f = pinned.filter(v => v.followed).length
       const d = pinned.length - f
       const target = Math.round(batch.size * this.percent / 100)
       // If discovery is short, prefer filling gaps with followed creators.
-      const availableD = d + fresh.discover.length + repeats.discover.length
-      const availableF = f + fresh.following.length + repeats.following.length
+      const availableD = d + fresh.discover.length
+      const availableF = f + fresh.following.length
       const needF = (available('discover') ? target : Math.max(target, batch.size - availableD)) - f
-      const needD = (available('following') || availableF ? batch.size - target : batch.size) - d
+      const capacity = new Set(fresh.following.map(v => v.mid)).size * Math.ceil((batch.size - pinned.length) / AUTHOR_GAP)
+      const shortfall = !available('following') && availableF && fresh.following.length > capacity
+        ? Math.max(0, needF - capacity) : 0
+      const needD = (available('following') || availableF ? batch.size - target + shortfall : batch.size) - d
       const sources: FeedSource[] = []
       if (this.percent > 0 && available('following') && needF > 0) {
-        if (fresh.following.length < needF) sources.push('following')
-        else if (!lookedAhead && pinned.length && fresh.following.length < PAGE_SIZE * 2) {
-          // If a handful of creators dominate the next page, try at most one
-          // extra page within the same request budget. Never require diversity.
-          const recent = new Set(pinned.filter(v => v.followed).slice(-PAGE_SIZE).map(v => v.mid))
-          const alternatives = new Set(fresh.following.filter(v => !recent.has(v.mid)).map(v => v.mid))
-          if (alternatives.size < needF / 2) {
-            lookedAhead = true
-            sources.push('following')
-          }
-        }
+        const recent = new Set(pinned.slice(1 - AUTHOR_GAP).map(v => v.mid))
+        const alternatives = new Set(fresh.following.filter(v => !recent.has(v.mid)).map(v => v.mid))
+        // A prolific uploader can contribute hundreds of consecutive posts. Count
+        // distinct authors rather than letting those posts exhaust the quota.
+        if (fresh.following.length < needF || alternatives.size < Math.min(needF, AUTHOR_GAP)) sources.push('following')
       }
       if (this.percent < 100 && fresh.discover.length < needD && available('discover')) sources.push('discover')
       if (!sources.length) return

@@ -13,7 +13,7 @@ internal sealed class ClientBridge : IDisposable
         string? Source, string? Cursor, string? Query, long Id, long Mid, bool Dark,
         string? Bvid, bool? Add, Guid? Attempt, long Aid, long Cid, long EpId, int Quality, bool Mp4,
         int Segment, int Mode, int Color, string? Text, int Progress, JsonElement Page, int Count,
-        string? Root, string? Parent, string? CommentId)
+        string? Root, string? Parent, string? CommentId, int? Reason, int Version)
     {
         public int PageNumber => Page.ValueKind == JsonValueKind.Number && Page.TryGetInt32(out var number)
             ? number : throw new ArgumentException();
@@ -136,7 +136,7 @@ internal sealed class ClientBridge : IDisposable
                 return true;
             case "profile" or "videos" or "following" or "folders" or "later" or "explore" or "follow" or "liveSend"
                 or "details" or "streams" or "actions" or "related" or "comments" or "replies" or "commentDetail" or "like" or "coin"
-                or "favoriteFolders" or "favorite" or "comment" or "report" or "danmaku" or "sendDanmaku":
+                or "favoriteFolders" or "favorite" or "comment" or "commentLike" or "submitReport" or "reportReasons" or "report" or "danmaku" or "sendDanmaku":
                 return await QueryAsync(request.Method, p, ct);
             default:
                 throw new ArgumentException();
@@ -242,6 +242,11 @@ internal sealed class ClientBridge : IDisposable
                 "favoriteFolders" when p?.Mid > 0 => await player.GetFavoriteFoldersAsync(p.Mid, p.Aid, ct),
                 "favorite" when p?.Add is bool save => await player.SetFavoriteAsync(p.Aid, p.Id, save, Csrf(), ct),
                 "coin" when p?.Aid > 0 => await player.AddCoinAsync(p.Aid, p.Count, Csrf(), ct),
+                "reportReasons" when p?.Source != null => await player.ReportReasonsAsync(p.Source, ct),
+                "submitReport" when p?.Source != null && p.Reason is int reason =>
+                    await player.SubmitReportAsync(p.Source, p.Aid, p.Cid, p.Mid, p.CommentId, reason, p.Version, p.Text, Csrf(), ct),
+                "commentLike" when p?.Aid > 0 && p.Add is bool commentLike && p.CommentId != null =>
+                    await player.SetCommentLikeAsync(p.Aid, p.CommentId, commentLike, Csrf(), ct),
                 "comment" when p?.Text != null => await player.AddCommentAsync(p.Aid, p.Text, p.Root, p.Parent, Csrf(), ct),
                 "report" when p?.Aid > 0 => await player.ReportAsync(p.Aid, p.Cid, p.Progress, Csrf(), ct),
                 "danmaku" when p?.Cid > 0 => await new DanmakuApi(http).GetAsync(p.Cid, p.Segment, ct),

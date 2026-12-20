@@ -35,7 +35,7 @@ export function request<T>(method: string, params: object = {}): Promise<T> {
   return new Promise((resolve, reject) => {
     if (!host) return reject(new Error('请在 NewBilibili 桌面客户端中打开。'))
     const id = ++sequence
-    const posting = ['later', 'like', 'favorite', 'follow', 'coin', 'sendDanmaku', 'liveSend', 'comment'].includes(method)
+    const posting = ['later', 'like', 'favorite', 'follow', 'coin', 'sendDanmaku', 'liveSend', 'comment', 'commentLike', 'submitReport'].includes(method)
     const timer = window.setTimeout(() => {
       pending.delete(id)
       reject(new Error(posting ? '操作结果未确认，请先刷新查看，避免重复提交。' : '请求超时，请检查网络连接。'))

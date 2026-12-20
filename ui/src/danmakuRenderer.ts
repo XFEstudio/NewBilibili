@@ -77,6 +77,7 @@ export function renderDanmaku(video: HTMLVideoElement, overlay: HTMLElement, pre
     if (!place || place.ms <= elapsed) return
     const element = document.createElement('span')
     element.textContent = item.text
+    if (item.id) element.dataset.dmId = item.id
     element.style.font = font
     element.style.lineHeight = line + 'px'
     element.style.top = (4 + place.lane) + 'px'

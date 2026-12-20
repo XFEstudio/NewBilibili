@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
-import { Ban, Check, CircleMinus, Clock3, Copy, Ellipsis, ImageOff, ListVideo, SquarePlay, UserRound } from 'lucide-react'
+import { Ban, Check, CircleMinus, Clock3, Copy, Ellipsis, Flag, ImageOff, ListVideo, UserRound } from 'lucide-react'
+import { HoverPreview } from './HoverPreview'
+import { Parts } from './Parts'
+import { openReport } from './Report'
 import { useSession } from './context'
 import { rememberVideos } from './exploreHistory'
 import type { Video } from './types'
@@ -21,9 +24,9 @@ function Cover({url}: {url: string}) {
     onError={() => setSource(source === url ? '' : url)} />
 }
 
-type CardProps = { video: Video; rank?: number; onRemove?: (bvid: string) => void; home?: boolean }
+type CardProps = { video: Video; rank?: number; onRemove?: (bvid: string) => void; home?: boolean; parts?: boolean; preview?: boolean; hover?: (id?: string) => void }
 
-function VideoCard({video: v, rank, onRemove, home}: CardProps) {
+function VideoCard({video: v, rank, onRemove, home, parts, preview, hover}: CardProps) {
   const {open, later, setLater, prefs, save, notify, profile} = useSession()
   const [point, setPoint] = useState<{left: number; top: number}>()
   const menu = useRef<HTMLDivElement>(null)
@@ -45,6 +48,7 @@ function VideoCard({video: v, rank, onRemove, home}: CardProps) {
   }, [point])
 
   function showMenu(e: MouseEvent) {
+    hover?.()
     e.preventDefault()
     const rect = e.currentTarget.getBoundingClientRect()
     const isContext = e.type === 'contextmenu'
@@ -61,14 +65,19 @@ function VideoCard({video: v, rank, onRemove, home}: CardProps) {
     const ok = await setLater(v.bvid, !hasLater)
     if (ok && hasLater) onRemove?.(v.bvid)
   }
-  return <article className="video-card" data-followed={!!v.followed} onContextMenu={showMenu}>
-    <div className="thumbnail">
+  return <article className="video-card" data-bvid={v.bvid} data-followed={!!v.followed} onContextMenu={showMenu}>
+    <div className="thumbnail" onPointerEnter={e => { if (e.pointerType !== 'touch') hover?.(v.bvid) }}
+      onPointerLeave={() => hover?.()} onPointerDown={() => hover?.()}>
       <button className="watch" aria-label={'播放 ' + v.title} onClick={play}>
         <Cover url={v.cover} />
+        {preview && <HoverPreview video={v}/>}
         {rank ? <span className={'rank ' + (rank <= 3 ? 'top-rank' : '')}>{rank}</span> :
           v.followed && <span className="follow-label"><Check size={12} strokeWidth={3}/>已关注</span>}
         <span className="stats">
-          {v.views != null && <span><SquarePlay />{formatCount(v.views)}</span>}
+          {v.views != null && <span className="plays"><svg viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="2" y="2" width="16" height="16" rx="4.2" stroke="currentColor" fill="none"/>
+            <path d="M8 6.6 13.2 10 8 13.4Z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/>
+          </svg>{formatCount(v.views)}</span>}
           {v.danmaku != null && <span className="danmaku"><ListVideo />{formatCount(v.danmaku)}</span>}
           {v.progress != null && v.progress > 0 && !v.views &&
             <span>{v.progress >= v.duration ? '已看完' : '看到 ' + duration(v.progress)}</span>}
@@ -77,6 +86,7 @@ function VideoCard({video: v, rank, onRemove, home}: CardProps) {
         {!!v.progress && v.progress > 0 && v.duration > 0 &&
           <span className="progress" style={{width: Math.min(100, 100*v.progress/v.duration) + '%'}} />}
       </button>
+      {parts && !v.epId && <Parts video={v}/>}
       {!v.epId && <button className="later" onClick={toggleLater} title={hasLater ? '移出稍后再看' : '添加至稍后再看'}>
         {hasLater ? <Check size={18}/> : <Clock3 size={18}/>}
       </button>}
@@ -97,6 +107,7 @@ function VideoCard({video: v, rank, onRemove, home}: CardProps) {
       {!v.epId && <button onClick={showCreator}><UserRound/>查看 UP 主</button>}
       <button onClick={() => navigator.clipboard.writeText(v.epId ? playbackUrl(v) : videoUrl(v.bvid)).then(
         () => notify('已复制视频链接'), () => notify('无法访问剪贴板'))}><Copy/>复制链接</button>
+      <button onClick={() => openReport({source:'video', bvid:v.bvid, epId:v.epId || 0, label:v.title})}><Flag/>举报视频</button>
       {home && <>
         <hr/>
         <button onClick={() => {
@@ -112,14 +123,38 @@ function VideoCard({video: v, rank, onRemove, home}: CardProps) {
   </article>
 }
 
-export function Cards({videos, ranking, home, onRemove}: {
-  videos: Video[]; ranking?: boolean; home?: boolean; onRemove?: (id: string) => void
+export function Cards({videos, ranking, home, onRemove, previewEnabled, parts}: {
+  videos: Video[]; ranking?: boolean; home?: boolean; previewEnabled?: boolean; parts?: boolean; onRemove?: (id: string) => void
 }) {
   const {profile} = useSession()
+  const [preview, setPreview] = useState('')
+  const timer = useRef(0)
+  function hover(id?: string) {
+    clearTimeout(timer.current)
+    setPreview('')
+    if (id && !document.hidden) timer.current = window.setTimeout(() => setPreview(id), 360)
+  }
+  useEffect(() => {
+    if (!previewEnabled) return
+    const probe = (window as Window & {__newbilibiliPreviewProbe?: Record<string, unknown>}).__newbilibiliPreviewProbe
+    if (probe) probe.hover = hover
+    const stop = () => hover()
+    window.addEventListener('blur', stop)
+    document.addEventListener('visibilitychange', stop)
+    document.addEventListener('scroll', stop, true)
+    return () => {
+      stop()
+      if (probe) delete probe.hover
+      window.removeEventListener('blur', stop)
+      document.removeEventListener('visibilitychange', stop)
+      document.removeEventListener('scroll', stop, true)
+    }
+  }, [previewEnabled])
   useEffect(() => rememberVideos(profile, videos), [profile, videos])
   return <div className="cards">
     {videos.map((video, i) =>
-      <VideoCard key={video.epId ?? video.bvid} video={video} rank={ranking ? i+1 : undefined} home={home} onRemove={onRemove} />)}
+      <VideoCard key={video.epId ?? video.bvid} video={video} rank={ranking ? i+1 : undefined} home={home} onRemove={onRemove}
+        parts={parts} hover={previewEnabled ? hover : undefined} preview={previewEnabled && video.bvid === preview} />)}
   </div>
 }
 

@@ -55,6 +55,7 @@ export function Home({visible}: {visible: boolean}) {
   }))
   const [view, setView] = useState(() => feed.snapshot())
   const applied = useRef<typeof prefs | null>(null)
+  const batchDay = useRef(new Date().toDateString())
   const generation = useRef(0)
   function run(action: 'fill' | 'refresh' | 'loadMore') {
     const id = ++generation.current
@@ -84,15 +85,30 @@ export function Home({visible}: {visible: boolean}) {
   const total = view.items.length
   const refresh = () => {
     document.querySelector('main')!.scrollTop = 0
+    batchDay.current = new Date().toDateString()
     run('refresh')
   }
+  const resume = useEffectEvent(() => {
+    if (!document.hidden && applied.current && batchDay.current !== new Date().toDateString()) refresh()
+  })
+  useLayoutEffect(() => {
+    if (!visible) return
+    const checkDay = () => resume()
+    checkDay()
+    document.addEventListener('visibilitychange', checkDay)
+    window.addEventListener('focus', checkDay)
+    return () => {
+      document.removeEventListener('visibilitychange', checkDay)
+      window.removeEventListener('focus', checkDay)
+    }
+  }, [visible])
   return <div ref={home} hidden={!visible}>
     <div className="page-head home-head">
       <h1>为你推荐<Sparkles className="spark" size={21}/></h1>
       <Refresh busy={view.loading} action={refresh} mix />
     </div>
     {total ? <>
-      <Cards videos={view.items} home />
+      <Cards videos={view.items} home previewEnabled={visible} />
       {visible && <PageEnd busy={view.loading} more={view.hasMore} progress={total}
         load={() => run('loadMore')} error={view.notice} retry={() => run('fill')} />}
     </> : view.loading || !applied.current ? <Skeleton /> :
@@ -113,7 +129,7 @@ export function Collection({source, query}: LibraryProps) {
   const {profile, open} = useSession()
   const needLogin = !profile.loggedIn && !['popular','rank','search'].includes(source)
   const [version, setVersion] = useState(0)
-  const [showPosts, setShowPosts] = useState(false)
+  const [showPosts, setShowPosts] = useState(source === 'following')
   const [postsVersion, setPostsVersion] = useState(0)
   const [folderId, setFolderId] = useState(0)
   const [folders, setFolders] = useState<Folder[]>([])
@@ -179,9 +195,9 @@ export function Collection({source, query}: LibraryProps) {
   }
 
   useLayoutEffect(() => {
-    void load()
-    return () => { generation.current++ }
-  }, [version, folderId, source, query, profile.mid, needLogin])
+    if (!showPosts) void load()
+    return () => { generation.current++; inFlight.current = false }
+  }, [version, folderId, source, query, profile.mid, needLogin, showPosts])
 
   const hasRows = videos.length > 0 || creators.length > 0
   const empty = source === 'search' ? '没有找到相关视频，请尝试其他关键词。' : '这里还没有内容'
@@ -195,8 +211,8 @@ export function Collection({source, query}: LibraryProps) {
       </div>
     </div>
     {source === 'following' && !needLogin && <div className="folders" role="group" aria-label="动态类型">
-      <button className={!showPosts ? 'active' : ''} aria-pressed={!showPosts} onClick={() => setShowPosts(false)}>视频投稿</button>
       <button className={showPosts ? 'active' : ''} aria-pressed={showPosts} onClick={() => setShowPosts(true)}>全部动态</button>
+      <button className={!showPosts ? 'active' : ''} aria-pressed={!showPosts} onClick={() => setShowPosts(false)}>视频投稿</button>
     </div>}
     {folders.length > 0 && <div className="folders">
       {folders.map(f => <button key={f.id} className={f.id === activeFolder ? 'active' : ''}

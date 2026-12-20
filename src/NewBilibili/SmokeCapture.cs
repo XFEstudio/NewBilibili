@@ -55,6 +55,8 @@ internal static class SmokeCapture
                 local: location.origin === 'https://app.newbilibili.local',
                 viewport: [innerWidth,innerHeight,devicePixelRatio],
                 screen: box('video'), controls: box('.deck'), composer: box('.dm-bar'),
+                send: box('.dm-send'), volumeBox: box('.volume-number'), author: box('.creator-panel'),
+                related: box('.watch-side'), intro: box('.intro'), comments: box('.watch-comments'),
                 overflow: document.documentElement.scrollWidth > innerWidth,
                 ready: v?.readyState, playing: !!v && !v.paused, time: v?.currentTime ?? 0,
                 leveler: v?.dataset.leveling, volume: v?.volume, display: document.querySelector('.volume-number input')?.value,
@@ -123,6 +125,48 @@ internal static class SmokeCapture
             samples[^1].GetProperty("frames").GetInt32() > 20 &&
             samples[^1].GetProperty("time").GetDouble() - samples[0].GetProperty("time").GetDouble() > 3 &&
             (soughtAt == null || samples[^1].GetProperty("time").GetDouble() > 86);
+    }
+
+    // Exercise the same preview lifecycle in a private, muted guest window, with no pointer injection.
+    public static async Task<bool> PreviewAsync(CoreWebView2 web, string path, CancellationToken ct)
+    {
+        await web.ExecuteScriptAsync("""
+            window.__newbilibiliPreviewProbe.hover(document.querySelector('.video-card').dataset.bvid)
+            """);
+        const string sample = """
+            (() => {
+              const v = document.querySelector('.hover-preview video')
+              const b = document.querySelector('.video-card .watch').getBoundingClientRect()
+              return {time:v?.currentTime || 0, muted:v?.muted, error:v?.error?.code,
+                frames:v?.getVideoPlaybackQuality().totalVideoFrames || 0, playing:!!v && !v.paused,
+                count:document.querySelectorAll('.hover-preview').length,
+                messages:document.querySelectorAll('.hover-preview .dm-layer span').length,
+                bounds:[b.x,b.y,b.width,b.height,devicePixelRatio]}
+            })()
+            """;
+        var rows = new List<JsonElement>();
+        var saved = false;
+        for (int i = 0; i < 55; i++)
+        {
+            await Task.Delay(400, ct);
+            var row = JsonSerializer.Deserialize<JsonElement>(await web.ExecuteScriptAsync(sample));
+            rows.Add(row);
+            if (row.GetProperty("time").GetDouble() < 2 || !row.GetProperty("playing").GetBoolean()) continue;
+            if (!saved || row.GetProperty("messages").GetInt32() > 0)
+            {
+                await using var image = File.Create(path);
+                await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+                saved = true;
+                if (row.GetProperty("messages").GetInt32() > 0) break;
+            }
+            if (row.GetProperty("time").GetDouble() > 9) break;
+        }
+        await web.ExecuteScriptAsync("window.__newbilibiliPreviewProbe.hover()");
+        await Task.Delay(250, ct);
+        rows.Add(JsonSerializer.Deserialize<JsonElement>(await web.ExecuteScriptAsync(sample)));
+        await File.WriteAllTextAsync(Path.ChangeExtension(path, ".preview.json"), JsonSerializer.Serialize(rows), ct);
+        return saved && rows[^1].GetProperty("count").GetInt32() == 0 &&
+            rows[^2].GetProperty("muted").GetBoolean() && rows[^2].GetProperty("frames").GetInt32() > 0;
     }
 
     public static async Task<bool> RunAsync(Form window, CoreWebView2 web, string path, CancellationToken ct)

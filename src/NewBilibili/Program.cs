@@ -1,6 +1,6 @@
 namespace NewBilibili;
 
-internal enum PlaybackProbe { Play, End, Dual, Quality }
+internal enum PlaybackProbe { Play, End, Dual, Quality, Preview }
 
 internal static class Program
 {
@@ -30,8 +30,11 @@ internal static class Program
             playback = id;
             capture = Path.GetFullPath(output);
         }
-        else if (args is ["--smoke", var path] && path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+        else if (args is ["--smoke" or "--smoke-preview", var path] && path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+        {
             capture = Path.GetFullPath(path);
+            if (args[0] == "--smoke-preview") probe = PlaybackProbe.Preview;
+        }
         else if (args.Length != 0 && !startHidden)
             return 2;
 

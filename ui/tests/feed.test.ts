@@ -84,8 +84,9 @@ describe('personalized recommendations', () => {
         [card(1), card(1, { bvid: 'BVextra' }), card(2, { followed: true }), card(3), card(4)],
     }), { ...signedIn, followingIds: [3] })
     const { items, followCount } = await feed.fill()
-    expect(items).toHaveLength(5)
-    expect(followCount).toBe(4)
+    expect(items).toHaveLength(4)
+    expect(new Set(items.map(v => v.mid)).size).toBe(4)
+    expect(followCount).toBe(3)
     expect(feed.setRatio(0).items.map(v => v.mid)).toEqual([4])
     expect(feed.setFollowing([3, 4]).items).toHaveLength(0)
     expect(feed.setFollowing([]).items.map(v => v.mid)).toEqual([3, 4])
@@ -201,7 +202,7 @@ describe('personalized recommendations', () => {
     expect(feed.snapshot()).toEqual(fresh)
   })
 
-  it('prefers unseen items on refresh, retaining repeats only when necessary', async () => {
+  it('does not recycle impressions to fill an exhausted feed', async () => {
     const feed = new Feed(pages, signedIn)
     const first = new Set((await feed.fill()).items.map(v => v.bvid))
     const next = await feed.refresh()
@@ -209,7 +210,7 @@ describe('personalized recommendations', () => {
     expect(next.items.some(v => first.has(v.bvid))).toBe(false)
     const finite = new Feed(async () => ({ items: [card(1)] }), { ...signedIn, ratio: 100 })
     await finite.fill()
-    expect((await finite.refresh()).items.map(v => v.mid)).toEqual([1])
+    expect((await finite.refresh()).items).toEqual([])
   })
 
   it('holds the old order during pagination and rotates new creators ahead of recent ones', async () => {
@@ -227,12 +228,12 @@ describe('personalized recommendations', () => {
     expect(feed.snapshot().items).toEqual(first.items)
     const second = await loading
     expect(second.items.slice(0, 20)).toEqual(first.items)
-    expect(second.followCount).toBe(30)
+    expect(second.followCount).toBe(29) // The 30th subscription would repeat the same author within 12 slots.
     expect(new Set(second.items.map(v => v.bvid)).size).toBe(40)
     const authors = second.items.slice(20).filter(v => v.followed).map(v => v.mid)
     expect(authors.slice(0, 10)).toEqual([20, 21, 22, 23, 24, 25, 26, 27, 28, 29])
-    expect(authors.slice(10, 12)).toEqual([14, 15])
-    expect(fetch.mock.calls).toEqual([['following', ''], ['discover', ''], ['following', '2'], ['following', '3']])
+    expect(new Set(authors.slice(0,12)).size).toBe(12)
+    expect(fetch.mock.calls).toEqual([['following', ''], ['discover', ''], ['following', '2'], ['following', '3'], ['following', '4']])
   })
 
   it('keeps the same BV prefix when a discovery creator turns out to be followed', async () => {
@@ -249,7 +250,7 @@ describe('personalized recommendations', () => {
     expect(second.items).toHaveLength(40)
   })
 
-  it('still fills pages with a single creator without fetching unbounded lookahead', async () => {
+  it('paces a dominant creator across page boundaries and bounds lookahead', async () => {
     const fetch = vi.fn(async (source: FeedSource, cursor: string) => {
       const page = await pages(source, cursor)
       if (source === 'following') page.items.forEach(v => { v.mid = 1 })
@@ -257,13 +258,23 @@ describe('personalized recommendations', () => {
     })
     const feed = new Feed(fetch, signedIn)
     await feed.fill()
-    fetch.mockClear()
-    const second = await feed.loadMore()
-    expect(second.followCount).toBe(30)
-    expect(second.items).toHaveLength(40)
-    expect(fetch).toHaveBeenCalledTimes(2)
-    expect((await feed.loadMore()).followCount).toBe(45)
-    expect(fetch.mock.calls.length).toBeLessThanOrEqual(3)
+    expect(fetch.mock.calls.length).toBeLessThanOrEqual(5)
+    const result = await feed.loadMore()
+    expect(result.items.length).toBeGreaterThan(20)
+    for (let i = 0; i < result.items.length; i++) {
+      expect(result.items.slice(i, i+12).filter(v => v.mid === 1).length).toBeLessThanOrEqual(1)
+    }
+    expect(fetch.mock.calls.length).toBeLessThanOrEqual(10)
+    const strict = new Feed(fetch, {...signedIn, ratio:100})
+    expect((await strict.fill()).items).toHaveLength(1)
+  })
+
+  it('looks past a full page of the same creator for enough distinct subscriptions', async () => {
+    const feed = new Feed(async (source, cursor) => source === 'following' && !cursor ?
+      {items: videos(1, 50).map(v => ({...v,mid:1})),next:'50'} : pages(source, cursor), signedIn)
+    const result = await feed.fill()
+    expect(result.followCount).toBe(15)
+    expect(new Set(result.items.map(v => v.mid)).size).toBe(20)
   })
 })
 
@@ -309,21 +320,27 @@ describe('recommendation impressions', () => {
     expect((await feed.refresh()).items.slice(0, 3).map(v => v.mid)).toEqual([2, 3, 4])
   })
 
-  it('retains up to 120 followed IDs per account, falling back to older impressions first', async () => {
+  it('remembers both pools for seven days per account, including legacy IDs', async () => {
     const store = storage()
-    const history = new FeedHistory(42)
-    history.record(videos(1, 140).map(v => ({...v, followed: true})))
-    history.record([card(141)])
-    new FeedHistory(0).record([card(142, {followed: true})])
-    expect(store.size).toBe(1)
-    const saved = new FeedHistory(42).startBatch()
-    expect(saved).toHaveLength(120)
-    expect(saved[0]).toBe('BV21')
-    expect(saved.at(-1)).toBe('BV140')
-    expect(new FeedHistory(43).startBatch()).toEqual([])
-    const feed = new Feed(async () => ({items: [card(140), card(21), card(141), card(1)]}),
-      {...signedIn, ratio: 100, history: new FeedHistory(42)})
-    expect((await feed.fill()).items.map(v => v.mid)).toEqual([141, 1, 21, 140])
+    const now = vi.spyOn(Date, 'now').mockReturnValue(2_000_000_000_000)
+    try {
+      store.set('feed.shown.42', JSON.stringify(['BV9999']))
+      const history = new FeedHistory(42)
+      history.record(videos(1, 140).map(v => ({...v, followed: true})))
+      history.record([card(141)])
+      new FeedHistory(0).record([card(142)])
+      now.mockReturnValue(2_000_086_400_000)
+      const saved = new FeedHistory(42).startBatch()
+      expect(saved).toHaveLength(142)
+      expect(saved[0]).toBe('BV9999')
+      expect(new FeedHistory(43).startBatch()).toEqual([])
+      expect(new FeedHistory(0).startBatch()).toEqual(['BV142'])
+      const feed = new Feed(async () => ({items: [card(140), card(21), card(141), card(200)]}),
+        {...signedIn, ratio: 100, history: new FeedHistory(42)})
+      expect((await feed.fill()).items.map(v => v.mid)).toEqual([200])
+      now.mockReturnValue(2_000_604_800_000)
+      expect(new FeedHistory(42).startBatch()).toEqual([])
+    } finally { now.mockRestore() }
   })
 
   it('keeps in-session preferences when local storage is inaccessible', () => {

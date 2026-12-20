@@ -1,0 +1,13 @@
+.report-btn { color: var(--muted); gap: 4px; font-size: 13px; }
+.report-btn:hover { color: var(--accent); }
+.report-dialog { width: min(440px, 95vw); max-height: 85vh; border: none; border-radius: 16px; background: var(--bg); color: var(--ink); padding: 22px; }
+.report-dialog::backdrop { background: #100b1580; }
+.report-dialog .row:first-child { justify-content: space-between; }
+.report-dialog .row:last-child { justify-content: end; gap: 12px; margin-top: 16px; }
+.report-dialog h2 { font-size: 18px; }
+.report-dialog p { font-size: 14px; line-height: 1.6; margin: 14px 0; max-height: 72px; overflow: auto; color: var(--sub); overflow-wrap: anywhere; }
+.report-dialog p[role=alert] { color: var(--accent); }
+.report-reasons { display: flex; flex-wrap: wrap; gap: 8px; }
+.report-reasons button { padding: 8px 12px; background: var(--rail); border-radius: 10px; font-size: 13px; white-space: normal; }
+.report-reasons button:is([aria-pressed=true],:hover) { color: var(--accent); background: var(--soft); }
+.report-dialog textarea { display: block; width: 100%; margin-top: 14px; font: inherit; resize: vertical; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: var(--input); color: var(--ink); }

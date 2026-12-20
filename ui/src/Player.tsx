@@ -7,6 +7,7 @@ import { api, request } from './bridge'
 import { useSession } from './context'
 import { DanmakuBar, DanmakuOverlay, useDanmaku } from './Danmaku'
 import { attachDash, playable, qualityChoices, type Choice, type Streams } from './dash'
+import { openReport } from './Report'
 import { EndScreen } from './EndScreen'
 import type { Video } from './types'
 import { rightArrow } from './rightArrow'
@@ -175,7 +176,8 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
     }
   }, [selected, current, options, checking])
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
-    if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]') ||
+    if (e.isComposing || (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('select'))) ||
+      e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]') ||
       e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && !e.target.closest('.seekbar'))) return
     const v = player.current!
     switch (e.key.toLowerCase()) {
@@ -456,13 +458,23 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
     }
   }, [part, retry, key, source, notify])
 
+  const [tier, ...qualityDetails] = current.split(' ')
   const hidden = !ended && playing && idle && !menu && !waiting && !error
   return <div className={'cinema' + (wide ? ' theater' : '') + (mini ? ' mini' : '') +
     (hidden ? ' idle' : '')} ref={root} onPointerMove={wake} onFocus={wake}>
     {mini && !full && <div className="mini-head"><span className="truncate">{title}</span>
       <button onClick={compact}><Shrink size={15}/>还原</button>
       <button title="关闭窗口" onClick={() => void api.windowCommand('close')}><X size={16}/></button></div>}
-    <div className="screen">
+    <div className="screen" onContextMenu={e => {
+      if ((e.target as HTMLElement).closest('.deck, .end-screen')) return
+      const hit = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-dm-id]')).reverse().find(node => {
+        const box = node.getBoundingClientRect()
+        return box.left <= e.clientX && box.right >= e.clientX && box.top <= e.clientY && box.bottom >= e.clientY
+      })
+      e.preventDefault()
+      openReport(hit ? {source:'danmaku', cid:part.cid, commentId:hit.dataset.dmId, label:hit.textContent || '弹幕'}
+        : {source:'video', aid:part.aid, label:title})
+    }}>
       {(compatibility ? [slot, 1 - slot] : [slot]).map(index => index !== slot ?
         <video key={native ? 'native' + index : index} crossOrigin={native ? undefined : 'anonymous'} className="standby" aria-hidden muted playsInline preload="none"
           ref={index === 0 ? first : second}/> :
@@ -493,12 +505,13 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
           {playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}</button>
         {next && <button title="下一个" onClick={next}><SkipForward/></button>}
         <Timeline player={player}/>
-        <div className="deck-space"/>
+        <DanmakuBar state={dm}/>
         <VolumeControl audio={audio}/>
         <button title="单集循环" className={'loop' + (loop ? ' on' : '')} aria-pressed={loop} onClick={() => setLoop(!loop)}><Repeat1/></button>
         <div className="player-options">
           <button className="resolution" title="清晰度" onClick={() => setMenu(menu === 'quality' ? '' : 'quality')}>
-            {current || '清晰度'}{checking ? <LoaderCircle className="spin" size={13}/> : <ChevronDown size={13}/>}</button>
+            <span>{tier || '清晰度'}{qualityDetails.length > 0 && <span className="quality-detail"> {qualityDetails.join(' ')}</span>}</span>
+            {checking ? <LoaderCircle className="spin" size={13}/> : <ChevronDown size={13}/>}</button>
           {menu === 'quality' && <div className="player-menu quality-menu">
             {options.map(row => {
               const badge = row.access === 'vip' ? '大会员' : row.access === 'login' ? '登录' :
@@ -533,6 +546,5 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
         <button title={full ? '退出全屏' : '全屏 (F)'} onClick={fullscreen}>{full ? <Minimize/> : <Maximize/>}</button>
       </div>
     </div>
-    <DanmakuBar state={dm}/>
   </div>
 }

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Bell, Check, ChevronLeft, ChevronRight, CirclePlay, Copy, Eye, ImageOff, LoaderCircle, LogOut, Plus, Radio, Star, UserRound, X,
+  Bell, ChevronRight, CirclePlay, Copy, Eye, ImageOff, LoaderCircle, LogOut, Radio, Star, UserRound,
 } from 'lucide-react'
 import { api, request } from './bridge'
 import { Avatar, Cards } from './Cards'
@@ -9,13 +9,16 @@ import { cachedUploads } from './exploreHistory'
 import { LiveVolume } from './Volume'
 import { roomPlayer } from './exploreLive'
 import { PageTrail } from './pagination'
+import { Follow, type SpaceInfo } from './Creator'
+import { Photos, RichText } from './Photos'
+import { ReportButton } from './Report'
 import type { Creator, Page, Video } from './types'
 import { age, formatCount, spaceUrl, thumbnail, videoUrl } from './utils'
 import { Blank, PageEnd, Refresh } from './Views'
 import './explore.css'
 
 export type ExplorePage = 'live' | 'bangumi' | 'space' | 'messages' | 'account' | 'room' | 'season' | 'upsearch'
-type Source = ExplorePage | 'recent' | 'uploads' | 'posts' | 'allPosts' | 'at' | 'like' | 'reply' | 'system'
+type Source = ExplorePage | 'recent' | 'uploads' | 'posts' | 'collections' | 'collection' | 'series' | 'spacePosts' | 'allPosts' | 'at' | 'like' | 'reply' | 'system'
 type Params = { source: Source; id?: number; query?: string }
 const seriesUrl = (id: number) => 'https://www.bilibili.com/bangumi/play/ss' + id
 const episodeUrl = (id: number) => 'https://www.bilibili.com/bangumi/play/ep' + id
@@ -282,6 +285,7 @@ function Room({id}: {id: number}) {
         <span><Radio size={17}/>直播中</span>
         <span className="truncate">{about.data?.area} · 房间号 {id}</span>
         {data.mid > 0 && <button className="text-btn" onClick={() => open(spaceUrl(data.mid))}>主播空间<ChevronRight size={14}/></button>}
+        {data.mid > 0 && <ReportButton target={{source:'user',mid:data.mid,label:'主播 UID ' + data.mid}} compact/>}
         {media && <LiveVolume video={media}/>}
         {target && <LoaderCircle size={15} className="spin" aria-label="正在切换画质"/>}
         <Tabs tabs={data.qualities.map(q => [String(q.id), q.label])} value={String(data.current)}
@@ -350,36 +354,30 @@ function Season({id}: {id: number}) {
   </>
 }
 
-type SpaceInfo = Creator & {bio: string; fans: number; likes: number; uploads: number; following: boolean}
-function Follow({user}: {user: SpaceInfo}) {
-  const {profile, notify, login} = useSession()
-  const [following, setFollowing] = useState(user.following)
-  const [busy, setBusy] = useState(false)
-  const [confirm, setConfirm] = useState(false)
-  async function change() {
-    if (!profile.loggedIn) return login()
-    if (following && !confirm) return setConfirm(true)
-    if (busy) return
-    setBusy(true)
-    try {
-      await request<boolean>('follow', {id: user.mid, add: !following})
-      setFollowing(!following)
-      notify(following ? '已取消关注' : '已关注 ' + user.name)
-    } catch (e) {
-      notify((e as Error).message)
-    } finally {
-      setBusy(false)
-      setConfirm(false)
-    }
-  }
-  if (profile.mid === user.mid) return null
-  return <div className="row">
-    {confirm && <button className="text-btn" disabled={busy} onClick={() => setConfirm(false)}>返回</button>}
-    <button className={following ? 'secondary' : 'primary'} disabled={busy} onClick={change}>
-      {busy ? <LoaderCircle className="spin" size={16}/> : following ? <Check size={16}/> : <Plus size={16}/>}
-      {confirm ? '确认取消关注' : following ? '已关注' : '关注'}
-    </button>
-  </div>
+type Collection = {id: number; kind: 'collection' | 'series'; title: string; cover: string; count: number; description: string}
+
+function Collections({user}: {user: SpaceInfo}) {
+  const [selected, select] = useState<Collection>()
+  if (selected) return <>
+    <div className="row collection-head">
+      <button className="text-btn" onClick={() => select(undefined)}>返回合集列表</button>
+      <h2 className="truncate">{selected.title}</h2><small>{selected.count} 个视频</small>
+    </div>
+    <Paged<Video> key={selected.kind + selected.id} source={selected.kind} id={user.mid} query={String(selected.id)}
+      rowKey={video => video.bvid} empty="暂无可见视频">
+      {items => <Cards videos={items.map(v => ({...v, author:user.name, avatar:user.avatar}))} parts/>}
+    </Paged>
+  </>
+  return <Paged<Collection> source="collections" id={user.mid} rowKey={item => item.kind + item.id} empty="暂无公开合集或系列">
+    {items => <div className="cards">{items.map(item =>
+      <button key={item.kind + item.id} className="collection-card" onClick={() => select(item)}>
+        <span className="watch"><Cover src={item.cover}/>
+          <span className="follow-label">{item.kind === 'series' ? '系列' : '合集'} · {item.count} 个视频</span>
+        </span>
+        <strong className="truncate">{item.title}</strong>
+        {item.description && <small className="truncate">{item.description}</small>}
+      </button>)}</div>}
+  </Paged>
 }
 
 function Space({id}: {id: number}) {
@@ -392,7 +390,7 @@ function Space({id}: {id: number}) {
       <span>{message} 以下仅显示本次在客户端加载过的作品。</span>
       <button className="text-btn" onClick={retry}>重试</button>
     </div>
-    <Cards videos={cached}/>
+    <Cards videos={cached} parts/>
   </>
   if (user.error && fallback) return <>
     <Header title={cached[0].author}/>
@@ -412,51 +410,19 @@ function Space({id}: {id: number}) {
         </div>
       </div>
       <Follow user={info}/>
+      <ReportButton target={{source:"user", mid:id, label:info.name}} compact/>
     </section>
-    <Tabs tabs={[['recent', '近期作品'], ['uploads', '全部投稿'], ['posts', '视频动态']]} value={tab} change={setTab}/>
-    <Paged<Video> source={tab as Source} id={id} query={info.name} rowKey={v => v.bvid} fallback={fallback}
-      empty={tab === 'recent' ? '暂时没有近期作品，可查看全部投稿或视频动态。' : '暂无视频'}>
-      {items => <Cards videos={items}/>}
-    </Paged>
+    <Tabs tabs={[['recent', '近期作品'], ['uploads', '全部投稿'], ['collections', '合集和系列'], ['spacePosts', '动态']]} value={tab} change={setTab}/>
+    {tab === 'collections' ? <Collections user={info}/> : tab === 'spacePosts' ? <AllPosts mid={id}/> : <Paged<Video> source={tab as Source} id={id} query={info.name} rowKey={v => v.bvid} fallback={fallback}
+      empty={tab === 'recent' ? '暂时没有近期作品，可查看全部投稿或动态。' : '暂无视频'}>
+      {items => <Cards videos={items} parts/>}
+    </Paged>}
   </>
 }
 
 type Post = Creator & {
-  id: string; action: string; published?: number; text: string; images: string[]; original?: Post
+  id: string; action: string; published?: number; text: string; images: string[]; emotes?: Record<string, string>; original?: Post
   media?: {title: string; cover: string; bvid?: string; roomId?: number; seasonId?: number; episodeId?: number}
-}
-
-function Photos({images}: {images: string[]}) {
-  const [index, setIndex] = useState<number>()
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    if (index == null) dialog.current?.close()
-    else if (!dialog.current?.open) dialog.current?.showModal()
-  }, [index])
-  const move = (step: number) => setIndex(current => ((current ?? 0) + images.length + step) % images.length)
-  return <>
-    <div className="ex-photos" data-size={images.length}>
-      {images.map((src, i) => <button key={src} className="watch" onClick={() => setIndex(i)} aria-label={'查看图片 ' + (i + 1)}>
-        <Cover src={src}/>
-      </button>)}
-    </div>
-    <dialog ref={dialog} className="ex-lightbox" aria-label="动态图片" onCancel={() => setIndex(undefined)}
-      onClick={e => { if (e.target === e.currentTarget) setIndex(undefined) }}
-      onKeyDown={e => {
-        if (e.key === 'ArrowLeft') move(-1)
-        if (e.key === 'ArrowRight') move(1)
-      }}>
-      {index != null && <>
-        <button className="ex-close" aria-label="关闭图片" onClick={() => setIndex(undefined)}><X/></button>
-        <img src={images[index]} alt={'动态图片 ' + (index + 1)}/>
-        {images.length > 1 && <>
-          <button className="ex-prev" aria-label="上一张" onClick={() => move(-1)}><ChevronLeft/></button>
-          <button className="ex-next" aria-label="下一张" onClick={() => move(1)}><ChevronRight/></button>
-          <span>{index + 1} / {images.length}</span>
-        </>}
-      </>}
-    </dialog>
-  </>
 }
 
 function PostCard({post}: {post: Post}) {
@@ -471,8 +437,9 @@ function PostCard({post}: {post: Post}) {
       </button>
       <span className="ex-sub">{post.action}</span>
       {!!post.published && <time className="ex-sub">{age(post.published)}</time>}
+      {!!post.mid && <ReportButton target={{source:'postAuthor',mid:post.mid,label:post.name + ' · ' + post.text}} compact/>}
     </div>
-    {post.text && <p>{post.text}</p>}
+    {post.text && <p><RichText text={post.text} emotes={post.emotes}/></p>}
     {!!post.images.length && <Photos images={post.images}/>}
     {media && target && <button className="ex-attachment" onClick={() => open(target)}>
       <span className="watch"><Cover src={media.cover}/></span>
@@ -484,9 +451,9 @@ function PostCard({post}: {post: Post}) {
   </article>
 }
 
-export function AllPosts() {
+export function AllPosts({mid}: {mid?: number} = {}) {
   return <div className="ex-posts">
-    <Paged<Post> source="allPosts" rowKey={post => post.id} empty="暂无动态">
+    <Paged<Post> source={mid ? 'spacePosts' : 'allPosts'} id={mid} rowKey={post => post.id} empty="暂无动态">
       {posts => posts.map(post => <PostCard key={post.id} post={post}/>)}
     </Paged>
   </div>

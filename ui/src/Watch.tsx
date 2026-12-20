@@ -1,25 +1,32 @@
-import { useEffect, useRef, useState } from 'react'
-import { Check, Clock3, Coins, Copy, Folder, ListVideo, LoaderCircle, Play, Star, ThumbsUp, X } from 'lucide-react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { Check, Clock3, Copy, Folder, ListVideo, LoaderCircle, Play, X } from 'lucide-react'
 import { request } from './bridge'
-import { Avatar } from './Cards'
+import { CreatorPanel } from './Creator'
+import { ReportButton } from './Report'
+import { ReactionIcon } from './ReactionIcons'
 import { useSession } from './context'
 import { rememberVideos } from './exploreHistory'
 import { Player, type Part } from './Player'
 import { watchTarget } from './routes'
 import { Blank } from './Views'
 import { Comments } from './Comments'
-import { age, duration, formatCount, playbackUrl, spaceUrl, thumbnail, videoUrl } from './utils'
+import { age, duration, formatCount, playbackUrl, thumbnail, videoUrl } from './utils'
 import type { Video } from './types'
 import type { Folder as FolderInfo } from './types'
 
 type Details = {video: Video; aid: number; parts: Part[]; description: string; epId: number
-  likes: number; favorites: number; replies: number}
+  likes: number; coins: number; favorites: number; replies: number}
 
 function Reactions({details, part}: {details: Details; part: Part}) {
   const {aid, bvid, epId} = part
   const {profile, login, notify, later, setLater} = useSession()
   const [liked, setLiked] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [contributed, setContributed] = useState(0)
+  const [coins, setCoins] = useState(details.coins ?? 0)
+  const [favorites, setFavorites] = useState(details.favorites ?? 0)
+  const lock = useRef(false)
+  const changed = useRef({liked:false, saved:false, coins:false})
   const [likes, setLikes] = useState(details.likes)
   const [busy, setBusy] = useState(false)
   const [count, setCount] = useState(1)
@@ -28,10 +35,14 @@ function Reactions({details, part}: {details: Details; part: Part}) {
   const modal = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     if (!profile.loggedIn) return
-    void request<{liked: boolean; favorited: boolean}>('actions', {aid}).then(data => {
-      setLiked(data.liked)
-      setSaved(data.favorited)
+    let active = true
+    void request<{liked: boolean; favorited: boolean; coins: number}>('actions', {aid}).then(data => {
+      if (!active) return
+      if (!changed.current.coins) setContributed(data.coins ?? 0)
+      if (!changed.current.liked) setLiked(data.liked)
+      if (!changed.current.saved) setSaved(data.favorited)
     }).catch(() => {})
+    return () => { active = false }
   }, [aid, profile.loggedIn])
   useEffect(() => {
     if (choice) modal.current?.showModal()
@@ -39,10 +50,11 @@ function Reactions({details, part}: {details: Details; part: Part}) {
   }, [choice])
   async function act(fn: () => Promise<void>) {
     if (!profile.loggedIn) return login()
-    if (busy) return
+    if (lock.current) return
+    lock.current = true
     setBusy(true)
     try { await fn() } catch (e) { notify((e as Error).message) }
-    finally { setBusy(false) }
+    finally { lock.current = false; setBusy(false) }
   }
   function prepare(kind: 'coin' | 'favorite') {
     void act(async () => {
@@ -50,20 +62,45 @@ function Reactions({details, part}: {details: Details; part: Part}) {
       setChoice(kind)
     })
   }
-  return <div className="reactions">
-    <button className={liked ? 'on' : ''} aria-pressed={liked} title="点赞" disabled={busy} onClick={() => void act(async () => {
+  function like() {
+    void act(async () => {
       await request('like', {aid, add: !liked})
+      changed.current.liked = true
       setLikes(n => Math.max(0, n + (liked ? -1 : 1)))
       setLiked(!liked)
-    })}><ThumbsUp/>{likes ? formatCount(likes) : '点赞'}</button>
-    <button disabled={busy} onClick={() => prepare('coin')}><Coins/>投币</button>
-    <button className={saved ? 'on' : ''} disabled={busy} title="收藏" onClick={() => prepare('favorite')}>
-      <Star/>{saved ? '已收藏' : '收藏'}</button>
-    {bvid && !epId && <button onClick={() => void setLater(bvid, !later.has(bvid))}>
-      {later.has(bvid) ? <Check/> : <Clock3/>}稍后再看</button>}
-    <button onClick={() => void navigator.clipboard.writeText(epId ? 'https://www.bilibili.com/bangumi/play/ep' + epId :
+      notify(liked ? '已取消点赞' : '已点赞')
+    })
+  }
+  const shortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (busy || choice || e.repeat || e.isComposing || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey ||
+      document.querySelector('dialog[open]') || (e.target instanceof HTMLElement &&
+      (e.target.isContentEditable || e.target.closest('input:not([type="range"]),textarea,select,[role=textbox]')))) return
+    switch (e.key.toLowerCase()) {
+      case 'q': like(); break
+      case 'w': prepare('coin'); break
+      case 'e': prepare('favorite'); break
+      default: return
+    }
+    e.preventDefault()
+  })
+  useEffect(() => {
+    const keydown = (e: KeyboardEvent) => shortcut(e)
+    window.addEventListener('keydown', keydown)
+    return () => window.removeEventListener('keydown', keydown)
+  }, [])
+  return <div className="reactions">
+    <button aria-label={liked ? "取消点赞" : "点赞"} className={liked ? 'on' : ''} aria-pressed={liked} title="点赞" aria-keyshortcuts="Q" disabled={busy} onClick={like}>
+      <ReactionIcon kind="like"/>{likes ? formatCount(likes) : '点赞'}<kbd>Q</kbd></button>
+    <button aria-label="投币" className={contributed ? 'on' : ''} disabled={busy} title="投币" aria-keyshortcuts="W" onClick={() => prepare('coin')}>
+      <ReactionIcon kind="coin"/>{coins ? formatCount(coins) : '投币'}<kbd>W</kbd></button>
+    <button aria-label="收藏" className={saved ? 'on' : ''} aria-pressed={saved} disabled={busy} title="收藏" aria-keyshortcuts="E" onClick={() => prepare('favorite')}>
+      <ReactionIcon kind="star"/>{favorites ? formatCount(favorites) : saved ? '已收藏' : '收藏'}<kbd>E</kbd></button>
+    {bvid && !epId && <button title="稍后再看" onClick={() => void setLater(bvid, !later.has(bvid))}>
+      {later.has(bvid) ? <Check/> : <Clock3/>}<span>稍后再看</span></button>}
+    <button title="复制链接" onClick={() => void navigator.clipboard.writeText(epId ? 'https://www.bilibili.com/bangumi/play/ep' + epId :
       videoUrl(bvid) + (part.part > 1 ? '?p=' + part.part : '')).then(
-        () => notify('链接已复制'), () => notify('无法访问剪贴板'))}><Copy/>复制链接</button>
+        () => notify('链接已复制'), () => notify('无法访问剪贴板'))}><Copy/><span>复制链接</span></button>
+    <ReportButton target={{source:'video', aid, label:details.video.title}}/>
     <dialog className="reaction-dialog" ref={modal} onCancel={() => setChoice(undefined)}>
       <div className="row"><h2>{choice === 'coin' ? '为视频投币' : '选择收藏夹'}</h2>
         <button title="关闭" onClick={() => setChoice(undefined)}><X/></button></div>
@@ -73,6 +110,9 @@ function Reactions({details, part}: {details: Details; part: Part}) {
         <button className="primary" onClick={() => void act(async () => {
           setChoice(undefined)
           await request('coin', {aid, count})
+          changed.current.coins = true
+          setContributed(n => n + count)
+          setCoins(n => n + count)
           notify('投币成功')
         })}>确认消耗 {count} 枚硬币</button>
       </> : <>
@@ -80,7 +120,11 @@ function Reactions({details, part}: {details: Details; part: Part}) {
         {folders?.map(f => <button className="folder-option" onClick={() => void act(async () => {
           setChoice(undefined)
           await request('favorite', {aid, id: f.id, add: !f.selected})
-          setSaved(!f.selected || folders.some(g => f.id !== g.id && g.selected))
+          const nowSaved = !f.selected || folders.some(g => f.id !== g.id && g.selected)
+          const before = folders.some(g => g.selected)
+          setFavorites(n => Math.max(0, n + Number(nowSaved) - Number(before)))
+          changed.current.saved = true
+          setSaved(nowSaved)
           notify(f.selected ? '已移出收藏夹' : '已加入收藏夹')
         })} key={f.id}><Folder/><span className="truncate">{f.title}</span>{f.selected ? '移出' : '收藏'}</button>)}
       </>}
@@ -138,22 +182,22 @@ export function Watch({query}: {query: string}) {
   }
   return <div className="watch-page">
     <section className="watch-main">
-      <Player autoNext={autoNext} part={part} related={related} title={v.title} poster={v.cover} start={target.start} next={next && (() => play(next))}/>
-      <h1>{v.title}</h1>
-      <div className="watch-stats">
-        {v.views != null && <span><Play size={14}/>{formatCount(v.views)} 播放</span>}
-        {v.danmaku != null && <span><ListVideo size={15}/>{formatCount(v.danmaku)} 弹幕</span>}
-        {!!v.published && <span>{age(v.published)}</span>}
-        {v.bvid && <span>{v.bvid}</span>}
+      <div className="watch-stage">
+        <Player autoNext={autoNext} part={part} related={related} title={v.title} poster={v.cover} start={target.start} next={next && (() => play(next))}/>
+        <h1 className="truncate" title={v.title}>{v.title}</h1>
+        <div className="watch-stats">
+          {v.views != null && <span><Play size={14}/>{formatCount(v.views)} 播放</span>}
+          {v.danmaku != null && <span><ListVideo size={15}/>{formatCount(v.danmaku)} 弹幕</span>}
+          {!!v.published && <span>{age(v.published)}</span>}
+          {v.bvid && <span>{v.bvid}</span>}
+        </div>
+        <Reactions key={part.aid + ":" + profile.mid} details={details} part={part}/>
       </div>
-      <Reactions details={details} part={part}/>
-      {details.description && <details className="intro"><summary>视频简介</summary><p>{details.description}</p></details>}
+      {details.description && <details className="intro" open><summary>视频简介</summary><p>{details.description}</p></details>}
       <Comments aid={part.aid} total={details.replies}/>
     </section>
     <div className="watch-side">
-      {v.mid > 0 && <button className="watch-author" onClick={() => open(spaceUrl(v.mid))}>
-        <Avatar name={v.author} url={v.avatar}/><span><b className="truncate">{v.author}</b><small>查看个人空间</small></span>
-      </button>}
+      {v.mid > 0 && <CreatorPanel key={v.mid + ":" + profile.mid} video={v}/>}
       {parts.length > 1 && <section className="chapters">
         <h2>选集 <small>{parts.indexOf(part) + 1} / {parts.length}</small>
           <label><input type="checkbox" checked={autoNext} onChange={e => {
