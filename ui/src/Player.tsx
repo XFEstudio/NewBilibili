@@ -22,24 +22,78 @@ const clamp = (x: number, max: number) => Math.min(max, Math.max(x, 0))
 const fmt = (x: number) => duration(Math.floor(x))
 const slider = (fraction: number) => ({'--value': fraction * 100 + '%'} as CSSProperties)
 
+// Fill unused letterbox space without cropping subtitles or decoding another stream.
+function Backdrop({player, poster}: {player:RefObject<HTMLVideoElement | null>; poster:string}) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const v = player.current!, layer = canvas.current!
+    const context = layer.getContext('2d')
+    if (!context?.drawImage) return
+    let timer = 0
+    function paint() {
+      clearTimeout(timer)
+      if (document.hidden || !v.videoWidth || !v.clientHeight) return
+      const mismatch = Math.abs(v.clientWidth / v.clientHeight - v.videoWidth / v.videoHeight) > .035
+      layer.hidden = !mismatch
+      if (!mismatch || v.readyState < 2) return
+      try { context!.drawImage(v, 0, 0, layer.width, layer.height) }
+      catch { return }
+      if (!v.paused && !v.ended) timer = window.setTimeout(paint, 650)
+    }
+    const events = ['playing','loadeddata','seeked','pause','resize']
+    events.forEach(key => v.addEventListener(key, paint))
+    document.addEventListener('visibilitychange', paint)
+    const observer = new ResizeObserver(paint)
+    observer.observe(v)
+    paint()
+    return () => {
+      clearTimeout(timer)
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', paint)
+      events.forEach(key => v.removeEventListener(key, paint))
+    }
+  }, [player])
+  return <canvas className="video-backdrop" aria-hidden ref={canvas} width={14} height={9}
+    style={{backgroundImage:poster ? 'url(' + JSON.stringify(poster) + ')' : undefined}}/>
+}
+
 function Timeline({player}: {player: RefObject<HTMLVideoElement | null>}) {
   const [length, setLength] = useState(0)
   const [time, setTime] = useState(0)
   const [buffer, setBuffer] = useState(0)
   const [preview, setPreview] = useState<number>()
   const [seek, setSeek] = useState<number>()
+  const drag = useRef<number | null>(null)
+  const pending = useRef<{value:number; until:number} | null>(null)
+  function commit(value: number) {
+    const v = player.current
+    drag.current = null
+    setSeek(undefined)
+    if (!v || !length) return
+    const target = clamp(value, length)
+    pending.current = {value:target, until:performance.now() + 3500}
+    setTime(target)
+    v.currentTime = target
+  }
+  function finish() { if (drag.current !== null) commit(drag.current) }
   useEffect(() => {
     const v = player.current!
-    const update = () => {
+    pending.current = null
+    const update = (event?: Event) => {
       setLength(Number.isFinite(v.duration) ? v.duration : 0)
-      setTime(v.currentTime)
+      const target = pending.current
+      if (!target || Math.abs(v.currentTime - target.value) < .35 ||
+        event?.type === 'emptied' || (!v.seeking && performance.now() > target.until)) {
+        pending.current = null
+        setTime(v.currentTime)
+      }
       let end = 0
       for (let i = 0; i < v.buffered.length; i++)
         if (v.buffered.start(i) <= v.currentTime + .1 && v.buffered.end(i) >= v.currentTime)
           end = v.buffered.end(i)
       setBuffer(end)
     }
-    const events = ['durationchange', 'timeupdate', 'progress', 'emptied']
+    const events = ['durationchange', 'timeupdate', 'progress', 'emptied', 'seeked']
     events.forEach(name => v.addEventListener(name, update))
     update()
     return () => events.forEach(name => v.removeEventListener(name, update))
@@ -53,12 +107,18 @@ function Timeline({player}: {player: RefObject<HTMLVideoElement | null>}) {
           const rect = e.currentTarget.getBoundingClientRect()
           setPreview(clamp((e.clientX - rect.x) / rect.width, 1))
         }} onPointerLeave={() => setPreview(undefined)}
+        onPointerDown={e => {
+          if (e.button !== 0) return
+          drag.current = e.currentTarget.valueAsNumber
+          setSeek(drag.current)
+          e.currentTarget.setPointerCapture?.(e.pointerId)
+        }}
         onChange={e => {
-          const t = Number(e.target.value)
-          if (e.currentTarget.matches(':active')) setSeek(t)
-          else player.current!.currentTime = t
-        }} onPointerUp={e => { player.current!.currentTime = Number(e.currentTarget.value); setSeek(undefined) }}
-        onPointerCancel={() => setSeek(undefined)}/>
+          const t = e.currentTarget.valueAsNumber
+          if (drag.current === null) commit(t)
+          else { drag.current = t; setSeek(t) }
+        }}
+        onPointerUp={finish} onLostPointerCapture={finish} onPointerCancel={finish}/>
       {preview != null && <span style={{left: 'clamp(40px,' + 100 * preview + '%,100% - 40px)'}}>{fmt(preview * length)}</span>}
     </div>
     <time>{fmt(position)} <span>/ {fmt(length)}</span></time>
@@ -117,6 +177,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
   const [compatibility, setCompatibility] = useState(false)
   const [options, setOptions] = useState<Choice[]>([])
   const dashMenu = useRef<{cid: number; rows: Choice[]} | null>(null)
+  const [cached, setCached] = useState(0)
   const [checking, setChecking] = useState(0)
   const [speed, setSpeed] = useState(() => Number(localStorage.getItem('speed')) || 1)
   const audio = useVolume(player)
@@ -133,6 +194,8 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
   const [retry, setRetry] = useState(0)
   const timer = useRef(0)
   const position = useRef(start)
+  const recovered = useRef(false)
+  const pinned = useRef(0)
   const autoplay = useRef(true)
   const active = useRef(false)
 
@@ -250,7 +313,9 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
     // The source session survives quality changes. Only navigation, a retry or
     // explicitly changing the playback route should tear down the media element.
     let v = player.current!
-    const quality = Number(localStorage.getItem('quality')) || 0
+    const preference = localStorage.getItem('quality')
+    const quality = pinned.current || (preference === '0' ? 0 : Number(preference) || 80)
+    let loadedOnce = false, failed = false
     let disposed = false, dash: ReturnType<typeof attachDash> | undefined
     let switching: AbortController | undefined
     let mp4: string[] = []
@@ -268,14 +333,26 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
       if (!position.current && saved > 5 && saved < part.duration - 5) position.current = saved
     }
     const remember = () => {
-      if (v.currentTime > 0) position.current = v.currentTime
-      if (active.current && !v.error) autoplay.current = !v.paused || v.ended
+      if (loadedOnce && v.readyState && !v.error) position.current = v.currentTime
+      if (loadedOnce && v.readyState && !v.error) autoplay.current = !v.paused || v.ended
     }
     function fail() {
       if (disposed) return
       clearTimeout(check)
-      if (!direct) { setSource('mp4'); return }
-      if (mp4.length) { remember(); v.src = mp4.shift()!; armTimeout(); return }
+      if (!direct) {
+        if (failed) return
+        failed = true
+        remember()
+        if (!recovered.current) {
+          recovered.current = true
+          setRetry(n => n + 1)
+          return
+        }
+        setWaiting(false)
+        setError('当前画质暂时无法播放，可重试或手动切换兼容线路。')
+        return
+      }
+      if (mp4.length) { remember(); loadedOnce = false; v.src = mp4.shift()!; armTimeout(); return }
       if (!native && v.error && v.error.code === v.error.MEDIA_ERR_SRC_NOT_SUPPORTED) {
         setSource('native')
         notify('当前线路无法处理音频，已尝试原声播放')
@@ -284,8 +361,13 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
       setWaiting(false)
       setError('播放线路连接失败，请检查网络或重试。')
     }
+    const seekStarted = () => {
+      if (loadedOnce) position.current = v.currentTime
+      armTimeout()
+    }
     const loaded = () => {
-      if (disposed) return
+      if (disposed || loadedOnce) return
+      loadedOnce = true
       const point = position.current
       if (point > 0 && point < v.duration - 1) v.currentTime = point
       active.current = true
@@ -296,17 +378,18 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
       el.addEventListener('loadedmetadata', loaded)
       el.addEventListener('error', fail)
       el.addEventListener('waiting', armTimeout)
-      el.addEventListener('seeking', armTimeout)
+      el.addEventListener('seeking', seekStarted)
     }
     function unbind(el: HTMLVideoElement) {
       el.removeEventListener('loadedmetadata', loaded)
       el.removeEventListener('error', fail)
       el.removeEventListener('waiting', armTimeout)
-      el.removeEventListener('seeking', armTimeout)
+      el.removeEventListener('seeking', seekStarted)
       clearTimeout(check)
     }
     function saveSelection(id: number) {
       setSelected(id)
+      pinned.current = id
       localStorage.setItem('quality', String(id))
     }
     const streams = (quality: number, mp4: boolean) =>
@@ -370,6 +453,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
       }
     }
     setError('')
+    setCached(0)
     setWaiting(true)
     setOptions([])
     setChecking(0)
@@ -380,6 +464,8 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
         armTimeout()
         setCompatibility(!!data.mp4.length)
         if (data.mp4.length) {
+          if (!direct && (pinned.current || Number(preference)) > data.quality)
+            throw Error('当前线路仅返回 ' + data.label + '，可重试或手动切换兼容线路。')
           direct = true
           mp4 = [...data.mp4]
           bindMp4(data, quality ? data.quality : 0)
@@ -391,9 +477,14 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
           dashMenu.current = {cid: part.cid, rows: choices}
           if (!rows.length) { fail(); return }
           setOptions(choices)
-          const chosen = rows.some(row => row.id === quality) ? quality : 0
+          // Only adapt when the user explicitly selected 自动. Pin a working
+          // representation across seeks and temporary manifest/CDN failures.
+          const chosen = quality ? (rows.find(row => row.id <= quality) ?? rows[0]).id : 0
+          if (pinned.current && chosen !== pinned.current)
+            throw Error('当前线路未返回所选画质，请重试或手动切换兼容线路。')
+          pinned.current = chosen
           setSelected(chosen)
-          if (quality && !chosen) notify('当前视频没有所选画质，已自动选择')
+          if (Number(preference) > 0 && quality !== chosen) notify('当前视频可播放 ' + rows.find(row => row.id === chosen)?.label)
           let selection = 0
           let retried = false
           dash = attachDash(v, data, chosen, position.current, track => {
@@ -413,7 +504,8 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
             }
             saveSelection(previous)
             notify('新画质暂不可用，已保留原来的播放线路')
-          })
+          }, 55, {scope:profile.mid + '-' + part.cid, progress:setCached,
+            failure:() => notify('视频缓存空间不足，已改用按需缓冲')})
           chooseQuality.current = async id => {
             const version = ++selection
             retried = false
@@ -461,7 +553,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
   const [tier, ...qualityDetails] = current.split(' ')
   const hidden = !ended && playing && idle && !menu && !waiting && !error
   return <div className={'cinema' + (wide ? ' theater' : '') + (mini ? ' mini' : '') +
-    (hidden ? ' idle' : '')} ref={root} onPointerMove={wake} onFocus={wake}>
+    (hidden ? ' idle' : '')} ref={root} data-cache={cached} onPointerMove={wake} onFocus={wake}>
     {mini && !full && <div className="mini-head"><span className="truncate">{title}</span>
       <button onClick={compact}><Shrink size={15}/>还原</button>
       <button title="关闭窗口" onClick={() => void api.windowCommand('close')}><X size={16}/></button></div>}
@@ -475,6 +567,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
       openReport(hit ? {source:'danmaku', cid:part.cid, commentId:hit.dataset.dmId, label:hit.textContent || '弹幕'}
         : {source:'video', aid:part.aid, label:title})
     }}>
+      <Backdrop player={player} poster={poster}/>
       {(compatibility ? [slot, 1 - slot] : [slot]).map(index => index !== slot ?
         <video key={native ? 'native' + index : index} crossOrigin={native ? undefined : 'anonymous'} className="standby" aria-hidden muted playsInline preload="none"
           ref={index === 0 ? first : second}/> :
@@ -493,10 +586,12 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
           wake()
         }}/>)}
       <DanmakuOverlay state={dm}/>
+      {cached > 0 && !hidden && <span className="cache-meter">已缓存至 {cached}%</span>}
       {boosting && <div className="boost-indicator" role="status"><SkipForward size={16}/>3× 快进中</div>}
       {error ? <div className="video-failure"><p>{error}</p><div className="row">
-        <button className="primary" onClick={() => { autoplay.current = true; setSource('dash'); setRetry(n => n+1) }}>
+        <button className="primary" onClick={() => { autoplay.current = true; recovered.current = false; setSource('dash'); setRetry(n => n+1) }}>
           <RefreshCw size={16}/>重试</button>
+        {source === 'dash' && <button onClick={() => { autoplay.current = true; setSource('mp4') }}>兼容线路</button>}
         {!profile.loggedIn && <button onClick={login}>扫码登录</button>}
       </div></div> : ended ? <EndScreen items={related} replay={toggle} next={next}/> : waiting ? <div className="center-play loading"><LoaderCircle className="spin"/></div> :
         !playing && <button className="center-play" title="播放" onClick={toggle}><Play fill="currentColor"/></button>}

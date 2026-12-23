@@ -1,4 +1,4 @@
-export type Danmaku = { id?: string; progress: number; mode: number; color: number; text: string; fontSize?: number }
+export type Danmaku = { id?: string; sender?: string; time?: number; progress: number; mode: number; color: number; text: string; fontSize?: number }
 
 const segmentMs = 360_000
 const fixedMs = 4500
@@ -46,6 +46,24 @@ function durationBounds(width: number) {
   if (band) return {min: band[1], max: band[2]}
   const extra = Math.floor((width - 2560) / 500) * 1000
   return {min: 16000 + extra, max: 22000 + extra}
+}
+
+// Refill at a steady rate over a crossing. A hard concurrent cap alone
+// admits one wave and then drops all arrivals until that entire wave exits.
+export class Admission {
+  private credit: number
+  private last?: number
+  private burst: number
+  constructor(readonly limit: number, private horizon: number) {
+    this.credit = this.burst = Math.max(5, Math.ceil(limit / 14))
+  }
+  ready(at: number) {
+    const elapsed = Math.max(0, at - (this.last ?? at))
+    this.last = at
+    this.credit = Math.min(this.burst, this.credit + elapsed * (this.limit - this.burst) / this.horizon)
+    return this.credit >= 1
+  }
+  take() { this.credit-- }
 }
 
 type Reservation = { direction: number; entered: number; end: number }

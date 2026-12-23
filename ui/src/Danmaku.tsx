@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { Check, LoaderCircle, MessageSquareOff, MessageSquareText, RefreshCw, SlidersHorizontal, Type } from 'lucide-react'
+import { Check, LoaderCircle, MessageSquareOff, ThumbsUp, Copy, Ban, Flag, RefreshCw, SlidersHorizontal, Type } from 'lucide-react'
+import { DanmakuIcon } from './DanmakuIcon'
+import { openReport } from './Report'
 import { request } from './bridge'
 import { useSession } from './context'
 import { renderDanmaku } from './danmakuRenderer'
@@ -39,6 +41,44 @@ type Props = {state: ReturnType<typeof useDanmaku>}
 export function DanmakuOverlay({state}: Props) {
   const {videoRef, cid, version, sent, settings, setError} = state
   const root = useRef<HTMLDivElement>(null)
+  const {profile, login, notify} = useSession()
+  const [popup, setPopup] = useState<{item:Danmaku; left:number; top:number}>()
+  const [likes, setLikes] = useState(new Set<string>())
+  const [pending, setPending] = useState(false)
+  const hold = useRef<ReturnType<typeof renderDanmaku>['hold']>(undefined)
+  const timer = useRef(0)
+  function close() {
+    clearTimeout(timer.current)
+    hold.current?.()
+    setPopup(undefined)
+  }
+  const leave = () => { clearTimeout(timer.current); timer.current = window.setTimeout(close, 220) }
+  function select(e: React.PointerEvent<HTMLDivElement>) {
+    const el = e.target as HTMLElement
+    if (!el.dataset.dmId || e.pointerType === 'touch' || e.buttons) return
+    clearTimeout(timer.current)
+    if (popup?.item.id === el.dataset.dmId) return
+    const item = hold.current?.(el)
+    if (!item) return
+    const area = e.currentTarget.getBoundingClientRect(), box = el.getBoundingClientRect()
+    const y = box.top - area.top
+    setPopup({item, left: e.clientX - area.left, top: y > 79 ? y - 71 : box.bottom - area.top - 1})
+  }
+  async function like(id: string) {
+    if (!profile.loggedIn) { close(); return login() }
+    if (pending) return
+    const add = !likes.has(id)
+    setPending(true)
+    try {
+      await request('danmakuLike', {cid, commentId:id, add})
+      const updated = new Set(likes)
+      if (add) updated.add(id)
+      else updated.delete(id)
+      setLikes(updated)
+      notify(add ? '已点赞弹幕' : '已取消点赞')
+    } catch (err) { notify((err as Error).message) }
+    finally { setPending(false) }
+  }
   // Preserve pending and cached data across resizing, settings and visibility changes.
   const load = useMemo(() => {
     const cache = new Map<number, Promise<Danmaku[]>>()
@@ -53,17 +93,42 @@ export function DanmakuOverlay({state}: Props) {
     setError('')
     if (!settings.enabled || !root.current || !videoRef.current || !cid) return
     const renderer = renderDanmaku(videoRef.current, root.current, settings,
-      segment => load(segment).then(items => items.filter(item => allowed(item, settings))), setError)
+      segment => load(segment).then(items => items.filter(item => allowed(item, settings))), setError, () => setPopup(undefined))
+    hold.current = renderer.hold
     sent.current = renderer.sent
     return () => {
+      clearTimeout(timer.current)
+      hold.current = undefined
       sent.current = null
       renderer.dispose()
     }
   }, [videoRef, sent, settings.enabled, settings.area, settings.size, settings.speed, settings.sync,
     settings.screenSync, settings.bold, settings.avoidSubtitle, settings.blockScroll, settings.blockTop,
-    settings.blockBottom, settings.blockColor, cid, load, setError])
+    settings.blockBottom, settings.blockColor, settings.blocked, cid, load, setError])
 
-  return <div ref={root} className="dm-layer" aria-hidden style={{opacity: settings.opacity / 100}}/>
+  const item = popup?.item
+  const liked = !!item?.id && likes.has(item.id)
+  return <>
+    <div ref={root} className="dm-layer" aria-hidden style={{opacity: settings.opacity / 100}}
+      onPointerMove={select} onPointerOut={leave}
+      onClick={() => videoRef.current?.click()} onDoubleClick={() => videoRef.current?.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}))}/>
+    {popup && item?.id && <div className="dm-popover" role="group" aria-label="弹幕操作"
+      style={{left:'clamp(min(50%, 157px), '+popup.left+'px, 100% - 157px)', top:popup.top}}
+      onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={leave}
+      onContextMenu={e => {e.stopPropagation(); e.preventDefault()}}>
+      <div><span className="truncate">{item.text}</span>{!!item.time && <time>{new Date(item.time * 1000).toLocaleDateString()}</time>}</div>
+      <div>
+        <button disabled={pending} aria-pressed={liked} onClick={() => void like(item.id!)}><ThumbsUp/>{liked ? '取消赞' : '点赞'}</button>
+        <button onClick={() => {close(); void navigator.clipboard.writeText(item.text).then(() => notify('弹幕已复制'), () => notify('无法访问剪贴板'))}}><Copy/>复制</button>
+        {item.sender && <button onClick={() => {
+          state.update({blocked:[...(settings.blocked ?? []), item.sender!].slice(-500)})
+          close()
+          notify('已在本机屏蔽该发送者，可在弹幕设置中清除')
+        }}><Ban/>屏蔽发送者</button>}
+        <button onClick={() => {close(); openReport({source:'danmaku', cid, commentId:item.id, label:item.text})}}><Flag/>举报</button>
+      </div>
+    </div>}
+  </>
 }
 
 export function DanmakuBar({state}: Props) {
@@ -83,6 +148,7 @@ function DisplaySettings({state: {settings, update}}: Props) {
       <strong>弹幕设置</strong>
       <button type="button" onClick={() => update({...defaults, enabled: settings.enabled})}>恢复默认</button>
     </div>
+    {!!settings.blocked?.length && <button type="button" onClick={() => update({blocked:[]})}>清除已屏蔽的发送者（{settings.blocked.length}）</button>}
     <div className="dm-choices">屏蔽类型
       {(Object.keys(blocks) as (keyof typeof blocks)[]).map(key =>
         <button type="button" key={key} aria-pressed={settings[key]} onClick={() => update({[key]: !settings[key]})}>
@@ -170,7 +236,7 @@ function Composer({state}: Props) {
   return <form className="dm-bar" ref={bar} onSubmit={e => { e.preventDefault(); void send() }}>
     {feedback && <div className="dm-feedback" role="status">{feedback}</div>}
     <button className="dm-toggle" type="button" aria-pressed={enabled} onClick={state.toggle} title={title}>
-      {enabled ? <MessageSquareText/> : <MessageSquareOff/>}<span>弹幕</span>
+      {enabled ? <DanmakuIcon/> : <MessageSquareOff/>}<span>弹幕</span>
     </button>
     <button type="button" className="dm-icon" title="弹幕设置" aria-expanded={panel === 'display'}
       onClick={() => setPanel(panel === 'display' ? null : 'display')}><SlidersHorizontal/></button>

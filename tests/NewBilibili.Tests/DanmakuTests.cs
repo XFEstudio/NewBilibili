@@ -60,6 +60,36 @@ public sealed class DanmakuTests
         Assert.Equal(new[] {18, 36, 25}, rows.Select(item => item.FontSize));
     }
 
+    [Fact]
+    public async Task SamplesHugeBurstsWithoutLosingTheTailOrSenderControls()
+    {
+        using var data = new MemoryStream();
+        for (var i = 0; i < 210_000; i++) data.Write([10, 9, 8, 89, 24, 1, 58, 3, 65, 66, 67]);
+        data.Write([10, 15, 16, 0x80, 0x7d, 24, 1, 58, 1, 68, 50, 3, 65, 66, 67, 64, 55]);
+        using var client = new HttpClient(new Stub(data.ToArray()));
+        var rows = await new DanmakuApi(client).GetAsync(10, 1, default);
+        Assert.InRange(rows.Count, 2, 100);
+        Assert.Equal(16000, rows[^1].Progress);
+        Assert.Equal(55, rows[^1].Time);
+        Assert.Equal(24, rows[^1].Sender!.Length);
+    }
+
+    [Theory]
+    [InlineData(true, "op=1")]
+    [InlineData(false, "op=2")]
+    public async Task LikesUseStringIdsAndMakeOneWrite(bool add, string op)
+    {
+        var handler = new Stub(Encoding.UTF8.GetBytes("""{"code":0}"""));
+        using var http = new HttpClient(handler);
+        await new PlaybackApi(http).SetDanmakuLikeAsync(123, "9007199254740993", add, "mock", default);
+        var call = Assert.Single(handler.Requests);
+        Assert.Equal("/x/v2/dm/thumbup/add", call.Url);
+        Assert.Equal(HttpMethod.Post, call.Method);
+        Assert.Contains("oid=123", call.Body);
+        Assert.Contains("dmid=9007199254740993", call.Body);
+        Assert.Contains(op, call.Body);
+    }
+
     [Theory]
     [InlineData("0A0908")]
     [InlineData("0AFFFFFFFFFFFFFFFFFFFF01")]

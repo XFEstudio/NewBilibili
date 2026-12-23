@@ -8,7 +8,7 @@ import {
   History, House, LoaderCircle, LogIn, LogOut, Menu, Minus, Moon, PanelLeftClose, Radio,
   Search, Settings2, Square, Star, Sun, Trophy, UserRound, UsersRound, X, type LucideIcon,
 } from 'lucide-react'
-import { api } from './bridge'
+import { api, request } from './bridge'
 import { Avatar } from './Cards'
 import { SessionContext } from './context'
 import { Settings } from './preferences'
@@ -96,6 +96,25 @@ function Desktop({profile, error, retry, navigation}: {
   const {page, query} = routes[index]
   const railCompact = page === 'watch' ? watchCompact : compact
   const [search, setSearch] = useState('')
+  const [hot, setHot] = useState<string[]>([])
+  const [suggest, showSuggest] = useState(false)
+  const [highlight, highlightAt] = useState(-1)
+  const expires = useRef(0)
+  const words = suggest ? hot.filter(word => word.includes(search.trim())) : []
+  function suggestHot() {
+    showSuggest(true)
+    highlightAt(-1)
+    if (Date.now() < expires.current) return
+    expires.current = Date.now() + 300000
+    void request<string[]>('explore', {source:'hot'}).then(data => {
+      if (Array.isArray(data)) setHot(data)
+    }).catch(() => { expires.current = 0 })
+  }
+  function searchHot(term: string) {
+    input.current?.blur()
+    setSearch(term)
+    go('search', term)
+  }
   const [profileMenu, setProfileMenu] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
   const [toast, setToast] = useState('')
@@ -274,7 +293,7 @@ function Desktop({profile, error, retry, navigation}: {
           {playerWindow ? <span className="window-caption">NewBilibili · {page === 'room' ? '直播间' : '播放窗口'}</span> :
           <form className="search" onSubmit={e => {
             e.preventDefault()
-            const term = search.trim()
+            const term = words[highlight] ?? search.trim()
             if (!term) { input.current?.focus(); return }
             input.current?.blur()
             const route = localRoute(term)
@@ -283,7 +302,21 @@ function Desktop({profile, error, retry, navigation}: {
           }}>
             <button title="搜索"><Search size={19}/></button>
             <input ref={input} maxLength={256} value={search} placeholder="搜索视频、UP 主或粘贴 BV 号" aria-label="搜索视频"
-              onChange={e => setSearch(e.target.value)}/>
+              onFocus={suggestHot} onBlur={() => showSuggest(false)}
+              onKeyDown={e => {
+                if (e.nativeEvent.isComposing) return
+                if (e.key === 'Escape') { showSuggest(false); highlightAt(-1) }
+                if (words.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                  e.preventDefault()
+                  highlightAt((highlight + (e.key === 'ArrowDown' ? 1 : highlight < 0 ? 0 : -1) + words.length) % words.length)
+                }
+              }}
+              onChange={e => { setSearch(e.target.value); showSuggest(true); highlightAt(-1) }}/>
+            {!!words.length && <div className="popup hot-search" onMouseDown={e => e.preventDefault()}>
+              <strong>哔哩哔哩热搜</strong>
+              {words.map((word,i) => <button type="button" key={word} className={i === highlight ? 'highlight' : ''}
+                onClick={() => searchHot(word)}><b>{hot.indexOf(word)+1}</b><span className="truncate">{word}</span></button>)}
+            </div>}
             {search ? <button type="button" title="清空" onClick={() => { setSearch(''); input.current?.focus() }}><X size={16}/></button> :
               <kbd>/</kbd>}
           </form>}

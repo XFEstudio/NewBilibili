@@ -20,7 +20,7 @@ host?.addEventListener('message', ({data}) => {
     return
   }
   if (data.event) {
-    events.dispatchEvent(new Event(data.event))
+    events.dispatchEvent(new CustomEvent(data.event, {detail:data}))
     return
   }
   const request = pending.get(data.id)
@@ -35,17 +35,23 @@ export function request<T>(method: string, params: object = {}): Promise<T> {
   return new Promise((resolve, reject) => {
     if (!host) return reject(new Error('请在 NewBilibili 桌面客户端中打开。'))
     const id = ++sequence
-    const posting = ['later', 'like', 'favorite', 'follow', 'coin', 'sendDanmaku', 'liveSend', 'comment', 'commentLike', 'submitReport'].includes(method)
+    const posting = ['later', 'like', 'favorite', 'follow', 'coin', 'danmakuLike', 'sendDanmaku', 'liveSend', 'comment', 'commentLike', 'deleteComment', 'blockUser', 'submitReport'].includes(method)
     const timer = window.setTimeout(() => {
       pending.delete(id)
       reject(new Error(posting ? '操作结果未确认，请先刷新查看，避免重复提交。' : '请求超时，请检查网络连接。'))
-    }, method === 'pinTaskbar' ? 120_000 : posting ? 35_000 : 25_000)
+    }, method === 'downloadVideo' ? 86_400_000 : method === 'saveImage' ? 180_000 : method === 'danmaku' ? 50_000 : method === 'pinTaskbar' ? 120_000 : posting ? 35_000 : 25_000)
     pending.set(id, {resolve: result => resolve(result as T), reject, timer})
     host.postMessage({id, method, params})
   })
 }
 
 export const api = {
+  downloadProgress(callback: (cid:number, percent:number) => void) {
+    events.addEventListener('download', event => {
+      const {cid, percent} = (event as CustomEvent).detail
+      callback(cid, percent)
+    })
+  },
   openPlayer: (route: Route) => request<boolean>('openPlayer', route),
   openMain: (route?: Route) => request<boolean>('openMain', route),
   closePlayer: () => request<boolean>('closePlayer'),

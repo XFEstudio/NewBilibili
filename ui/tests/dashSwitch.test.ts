@@ -45,7 +45,7 @@ class BufferStub {
   }
 }
 
-async function fixture(variants: Track[] = []) {
+async function fixture(variants: Track[] = [], progress?: (n:number) => void) {
   const video = Object.assign(new EventTarget(), {src:'', currentTime:1.8, paused:false, playbackRate:1.25,readyState:4})
   const picture = new BufferStub(), audio = new BufferStub()
   class Source extends EventTarget {
@@ -55,8 +55,9 @@ async function fixture(variants: Track[] = []) {
     endOfStream() { this.readyState = 'ended' }
   }
   const media = new Source()
-  vi.stubGlobal('window', globalThis)
+  vi.stubGlobal('window', progress ? Object.assign(new EventTarget(), {setTimeout}) : globalThis)
   vi.stubGlobal('MediaSource', class extends Source { constructor() { super(); return media } })
+  if (progress) Object.assign(window, {MediaSource})
   vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:fixed')
   const revoke = vi.spyOn(URL,'revokeObjectURL').mockImplementation(() => {})
   const read = vi.fn(async (id: number, start: number, signal: AbortSignal) => {
@@ -68,7 +69,7 @@ async function fixture(variants: Track[] = []) {
   const failed = vi.fn(), changed = vi.fn(), rejected = vi.fn()
   const controller = attachDash(video as unknown as HTMLVideoElement,
     {duration:60, video:[track(64),track(32),track(16),...variants], audio:[track(1)], mp4:[], quality:64, label:'64', qualities:[]},
-    64, 0, changed, failed, rejected)
+    64, 0, changed, failed, rejected, 55, progress ? {scope:'guest-1', progress, failure:failed} : undefined)
   media.dispatchEvent(new Event('sourceopen'))
   await vi.waitFor(() => expect(audio.end).toBe(40), {interval:5})
   const tick = (time: number) => {
@@ -198,4 +199,27 @@ it('prefers a common boundary and never chooses past the existing buffer', () =>
   expect(switchPoint(rows, other, 2, 14)).toBe(2)
   expect(switchPoint(rows, other, 2, 7)).toBe(1)
   expect(switchPoint(rows, other, 10.5, 14)).toBe(-1)
+})
+
+it('can fill the whole disk cache while keeping a short MSE buffer and reuses it on seek', async () => {
+  const data = new Map<string, Response>()
+  vi.stubGlobal('location', {origin:'https://app.newbilibili.local'})
+  vi.stubGlobal('localStorage', {getItem: () => 'true'})
+  vi.stubGlobal('caches', {keys:async () => [], open: async () => ({
+    match: (key:string) => data.get(key)?.clone(),
+    put: (key:string, bytes:Response) => data.set(key,bytes),
+  })})
+  const progress = vi.fn()
+  const {controller,video,picture,audio,read,failed} = await fixture([], progress)
+  await vi.waitFor(() => expect(progress).toHaveBeenCalledWith(100))
+  expect(data.size).toBe(24)
+  expect(picture.end).toBe(40)
+  expect(audio.end).toBe(40)
+  const count = read.mock.calls.length
+  video.currentTime = 50
+  video.dispatchEvent(new Event('seeking'))
+  await vi.waitFor(() => expect(picture.end).toBe(60))
+  expect(read).toHaveBeenCalledTimes(count)
+  expect(failed).not.toHaveBeenCalled()
+  controller.dispose()
 })

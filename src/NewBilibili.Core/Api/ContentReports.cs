@@ -4,6 +4,13 @@ public sealed record ReportReason(int Id, string Name, int Version = 0);
 
 public sealed partial class PlaybackApi
 {
+    public Task<bool> SetDanmakuLikeAsync(long cid, string itemId, bool add, string csrf, CancellationToken ct) =>
+        WriteAsync("x/v2/dm/thumbup/add", new()
+        {
+            ["oid"] = Id(cid), ["dmid"] = CommentId(itemId), ["op"] = add ? "1" : "2",
+            ["platform"] = "web_player"
+        }, csrf, ct);
+
     public async Task<ReportReason[]> ReportReasonsAsync(string source, CancellationToken ct)
     {
         if (source == "video")

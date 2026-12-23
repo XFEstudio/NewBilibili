@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react'
+
+import { request } from './bridge'
 
 export function RichText({text, emotes}: {text: string; emotes?: Record<string, string>}) {
   if (!emotes) return text
@@ -8,16 +10,29 @@ export function RichText({text, emotes}: {text: string; emotes?: Record<string, 
 }
 
 export function Photos({images, label = '动态图片'}: {images: string[]; label?: string}) {
+  const [saving, setSaving] = useState(false)
+  const [message, show] = useState('')
+  async function save(url:string) {
+    if (saving) return
+    setSaving(true)
+    show('')
+    try {
+      const path = await request<string>('saveImage', {query:url})
+      show('已保存至 ' + path)
+    } catch (e) { show((e as Error).message) }
+    finally { setSaving(false) }
+  }
   const [index, setIndex] = useState<number>()
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
+    show('')
     if (index == null) dialog.current?.close()
     else if (!dialog.current?.open) dialog.current?.showModal()
   }, [index])
   const move = (step: number) => setIndex(current => ((current ?? 0) + images.length + step) % images.length)
   return <>
     <div className="ex-photos" data-size={images.length}>
-      {images.map((src, i) => <button key={src} className="watch" onClick={() => setIndex(i)} aria-label={'查看图片 ' + (i + 1)}>
+      {images.map((src, i) => <button key={src} className="watch" onClick={() => setIndex(i)} onContextMenu={e => { e.preventDefault(); setIndex(i) }} aria-label={'查看图片 ' + (i + 1)}>
         <img className="cover" src={src} alt={label + ' ' + (i + 1)} loading="lazy" decoding="async"
           onError={e => { e.currentTarget.alt = '图片加载失败，点击重试' }}/>
       </button>)}
@@ -30,7 +45,9 @@ export function Photos({images, label = '动态图片'}: {images: string[]; labe
       }}>
       {index != null && <>
         <button className="ex-close" aria-label="关闭图片" onClick={() => setIndex(undefined)}><X/></button>
-        <img src={images[index]} alt={'动态图片 ' + (index + 1)}/>
+        <button className="ex-save" disabled={saving} onClick={() => void save(images[index])}><Download size={17}/>{saving ? '保存中' : '保存原图'}</button>
+        {message && <output>{message}</output>}
+        <img src={images[index]} onContextMenu={e => { e.preventDefault(); void save(images[index]) }} alt={'动态图片 ' + (index + 1)}/>
         {images.length > 1 && <>
           <button className="ex-prev" aria-label="上一张" onClick={() => move(-1)}><ChevronLeft/></button>
           <button className="ex-next" aria-label="下一张" onClick={() => move(1)}><ChevronRight/></button>

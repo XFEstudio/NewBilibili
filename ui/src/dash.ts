@@ -1,3 +1,5 @@
+import { continuous, rangeStore } from './mediaCache'
+
 // Bilibili's on-demand DASH files are indexed by a single ISO BMFF sidx box.
 // Use the browser decoder and a single media clock for both tracks.
 export type Track = {
@@ -160,9 +162,13 @@ function bufferedEnd(buffer: SourceBuffer, time: number) {
 }
 
 export function attachDash(video: HTMLVideoElement, data: Streams, quality: number, start: number,
-  onQuality: (quality: Track) => void, onFailure: () => void, onRejected: (previous: number, attempted: number) => void, maxAhead = 55) {
+  onQuality: (quality: Track) => void, onFailure: () => void, onRejected: (previous: number, attempted: number) => void, maxAhead = 55,
+  storage?: {scope:string; progress:(percent:number) => void; failure:() => void}) {
   const controller = new AbortController()
   const {signal} = controller
+  const disk = storage && rangeStore(storage.scope, chunk, storage.failure)
+  const readRange = disk?.read ?? chunk
+  const progress = [0, data.audio.length ? 0 : 100]
   const media = new MediaSource()
   const url = URL.createObjectURL(media)
   const rows = playable(data.video, true)
@@ -216,7 +222,52 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
     let ready = false, busy = false, seek = true, next = 0
     let transfer: AbortController | undefined
     let speed = 0, sinceSwitch = 0, rerun = false
+    // MSE keeps a short runway. A separate sequential reader can fill the
+    // disk cache to the end without expanding SourceBuffers or retaining bytes.
+    let prefetch: AbortController | undefined
+    let generation = 0
+    let prefetched = -1
+    function cancelAhead() {
+      generation++
+      prefetch?.abort()
+      prefetch = undefined
+      prefetched = -1
+      progress[picture ? 0 : 1] = 0
+      storage?.progress(0)
+    }
+    async function fillDisk(track: Track, segments: Segment[], from:number) {
+      if (!disk || !storage || prefetch || !continuous() || prefetched >= segments.length) return
+      const version = generation
+      const job = prefetch = new AbortController()
+      const stop = AbortSignal.any([job.signal, signal])
+      try {
+        if (!await disk.writable()) return
+        for (let i = Math.max(from, prefetched); i < segments.length; i++) {
+          if (stop.aborted || !continuous() || !await disk.writable()) return
+          // Rejoin on the next pump if playback needs the network.
+          if (segments[Math.min(next, segments.length - 1)].time < video.currentTime + 6 && next < segments.length) break
+          await readRange(track, segments[i], stop)
+          if (stop.aborted) return
+          prefetched = i + 1
+          progress[picture ? 0 : 1] = Math.floor(prefetched / segments.length * 100)
+          storage.progress(Math.min(...progress))
+        }
+      } catch { /* A later pump retries when the network recovers. */ }
+      finally { if (generation === version) prefetch = undefined }
+    }
+    if (disk) {
+      function mode(e: Event) {
+        const key = (e as StorageEvent).key
+        if (e.type === 'storage' && key !== 'cacheUntilEnd' && key !== 'clearVideoCache') return
+        cancelAhead()
+        if (key === 'clearVideoCache' || e.type === 'cacheclear') disk?.disable()
+        storage?.progress(0)
+        pump()
+      }
+      for (const event of ['cachemode','cacheclear','storage']) window.addEventListener(event, mode, {signal})
+    }
     if (picture) interrupt = () => {
+      cancelAhead()
       ended.delete(buffer)
       if (busy) rerun = true
       transfer?.abort()
@@ -224,6 +275,8 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
     }
     video.addEventListener('seeking', () => {
       seek = true
+      cancelAhead()
+      if (busy) rerun = true
       if (picture && quality && requested === undefined) requested = quality
       ended.delete(buffer)
       transfer?.abort()
@@ -294,7 +347,7 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
                 const alt = await get(candidate, read)
                 read.throwIfAborted()
                 const index = switchPoint(source.segments, alt.segments, video.currentTime + lead, limit)
-                const bytes = index < 0 ? undefined : await chunk(candidate, alt.segments[index], read)
+                const bytes = index < 0 ? undefined : await readRange(candidate, alt.segments[index], read)
                 read.throwIfAborted()
                 prepared = {alt, index, bytes}
                 choice = candidate
@@ -340,12 +393,19 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
           }
         }
         if (next >= source.segments.length) {
+          if (storage && continuous()) {
+            progress[picture ? 0 : 1] = 100
+            storage.progress(Math.min(...progress))
+          }
           ended.add(buffer)
           if (ended.size === pumps.length && media.readyState === 'open') media.endOfStream()
           return
         }
         const ahead = source.segments[next].time - time
-        if (ahead > Math.min(maxAhead, 28 * Math.max(1, video.playbackRate))) break
+        if (ahead > Math.min(maxAhead, 28 * Math.max(1, video.playbackRate))) {
+          void fillDisk(row, source.segments, next)
+          break
+        }
         if (time > 36 && buffer.buffered.length && buffer.buffered.start(0) < time - 36) {
           await updated(buffer, () => buffer.remove(0, time - 18))
           continue
@@ -362,6 +422,7 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
             if (!seek && requested === undefined && alt && index != null && Math.abs(alt.segments[index].time - anchor) < .006) {
               await updated(buffer, () => buffer.appendBuffer(alt.init))
               source = alt
+              cancelAhead()
               row = choice
               next = index
               mark(anchor, row)
@@ -372,9 +433,9 @@ export function attachDash(video: HTMLVideoElement, data: Streams, quality: numb
         }
         const t = performance.now()
         transfer = new AbortController()
-        const bytes = await chunk(row, source.segments[next], AbortSignal.any([signal, transfer.signal]))
+        const bytes = await readRange(row, source.segments[next], AbortSignal.any([signal, transfer.signal]))
           .catch(error => { if (!seek && !transfer?.signal.aborted) throw error })
-        if (seek || !bytes) continue
+        if (seek || !bytes || transfer.signal.aborted) continue
         const bps = bytes.byteLength * 8000 / Math.max(1, performance.now() - t)
         speed = speed ? speed * .55 + bps * .45 : bps
         await updated(buffer, () => buffer.appendBuffer(bytes))

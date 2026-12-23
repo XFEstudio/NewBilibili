@@ -1,6 +1,6 @@
 namespace NewBilibili;
 
-internal enum PlaybackProbe { Play, End, Dual, Quality, Preview }
+internal enum PlaybackProbe { Play, End, Dual, Quality, Preview, Cache }
 
 internal static class Program
 {
@@ -11,7 +11,7 @@ internal static class Program
         string? playback = null;
         var probe = PlaybackProbe.Play;
         var startHidden = args is ["--startup"];
-        if (args is [var command, var bv, var image] && command is "--smoke-end" or "--smoke-dual" or "--smoke-quality"
+        if (args is [var command, var bv, var image] && command is "--smoke-end" or "--smoke-dual" or "--smoke-quality" or "--smoke-cache"
             && image.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
             && System.Text.RegularExpressions.Regex.IsMatch(bv, @"\ABV[a-zA-Z0-9]{10}\z"))
         {
@@ -19,6 +19,7 @@ internal static class Program
             capture = Path.GetFullPath(image);
             probe = command switch
             {
+                "--smoke-cache" => PlaybackProbe.Cache,
                 "--smoke-end" => PlaybackProbe.End,
                 "--smoke-dual" => PlaybackProbe.Dual,
                 _ => PlaybackProbe.Quality

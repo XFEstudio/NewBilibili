@@ -32,7 +32,8 @@ public sealed partial class ExploreApi(HttpClient http)
                 "season" when id > 0 => await SeasonAsync(id, ct),
                 "space" when id > 0 => await CreatorAsync(id, ct),
                 "recent" when id > 0 && query is { Length: > 0 and <= 256 } => await RecentAsync(id, query, ct),
-                "uploads" when id > 0 => await UploadsAsync(id, PageNumber(cursor), ct),
+                "uploads" when id > 0 => await UploadsAsync(id, PageNumber(cursor), query == "click" ? "click" : "pubdate", ct),
+                "hot" => await TrendingAsync(ct),
                 "posts" when id > 0 => await PostsAsync(id, cursor, ct),
                 "collections" when id > 0 => await CollectionsAsync(id, PageNumber(cursor), ct),
                 "series" or "collection" when id > 0 => await CollectionVideosAsync(id, query, source == "series", PageNumber(cursor), ct),
@@ -96,12 +97,18 @@ public sealed partial class ExploreApi(HttpClient http)
         return data.Clone();
     }
 
-    public async Task FollowAsync(long mid, bool add, string csrf, CancellationToken ct)
+    public Task FollowAsync(long mid, bool add, string csrf, CancellationToken ct) =>
+        RelationAsync(mid, add ? "1" : "2", csrf, ct);
+
+    public Task BlockAsync(long mid, bool add, string csrf, CancellationToken ct) =>
+        RelationAsync(mid, add ? "5" : "6", csrf, ct);
+
+    private async Task RelationAsync(long mid, string action, string csrf, CancellationToken ct)
     {
         if (mid <= 0 || string.IsNullOrWhiteSpace(csrf)) throw new ArgumentException();
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["fid"] = mid.ToString(CultureInfo.InvariantCulture), ["act"] = add ? "1" : "2",
+            ["fid"] = mid.ToString(CultureInfo.InvariantCulture), ["act"] = action,
             ["re_src"] = "11", ["csrf"] = csrf
         });
         // A timeout need not mean the mutation failed. Do not automatically replay this request.
@@ -115,7 +122,7 @@ public sealed partial class ExploreApi(HttpClient http)
         catch (Exception ex) when (!ct.IsCancellationRequested &&
             ex is HttpRequestException or JsonException or OperationCanceledException)
         {
-            throw new InvalidOperationException("关注状态未确认，请刷新空间后检查。");
+            throw new InvalidOperationException(action is "1" or "2" ? "关注状态未确认，请刷新空间后检查。" : "黑名单操作未确认，请先检查账号状态。");
         }
     }
 
@@ -158,12 +165,19 @@ public sealed partial class ExploreApi(HttpClient http)
                 row.Seconds(), row.Count("play"), row.Count("dm"), row.Number("pubdate"), Avatar: creator.Image("upic"))));
     }
 
-    private async Task<Page<Video>> UploadsAsync(long mid, int page, CancellationToken ct)
+    private async Task<string[]> TrendingAsync(CancellationToken ct)
+    {
+        var data = await ReadAsync(Api + "x/web-interface/search/square?limit=10&platform=web", ct);
+        return List(data.Field("trending"), "list").Select(row => row.Text("keyword").Trim())
+            .Where(word => word.Length is > 0 and <= 100).Distinct().Take(10).ToArray();
+    }
+
+    private async Task<Page<Video>> UploadsAsync(long mid, int page, string order, CancellationToken ct)
     {
         const int size = 30;
         var qs = await ExploreWbi.QueryAsync(http, new()
         {
-            ["mid"] = mid.ToString(CultureInfo.InvariantCulture), ["order"] = "pubdate",
+            ["mid"] = mid.ToString(CultureInfo.InvariantCulture), ["order"] = order,
             ["pn"] = page.ToString(CultureInfo.InvariantCulture), ["ps"] = size.ToString(CultureInfo.InvariantCulture)
         }, ct);
         var data = await ReadAsync(Api + "x/space/wbi/arc/search?" + qs, ct);

@@ -16,7 +16,7 @@ function renderer(load: (segment: number) => Promise<Danmaku[]>, settings: Parti
   })
   class Layer {
     textContent = ''
-    classList = { add() {} }
+    classList = { add() {}, remove() {} }
     style: Record<string, string> = {}
     animation = {
       playbackRate: 1,
@@ -193,5 +193,34 @@ test('a failed segment does not repeatedly request data or block playback', asyn
   await vi.advanceTimersByTimeAsync(3000)
   expect(error).toHaveBeenCalledOnce()
   expect(load).toHaveBeenCalledOnce()
+  view.dispose()
+})
+
+test('hover freezes only its own line and release catches up to the current frame', async () => {
+  const {video, visible, event, view} = renderer(async () => [comment(0,'第一条'), comment(0,'第二条')])
+  await vi.advanceTimersByTimeAsync(0)
+  const [a, b] = [...visible]
+  expect(view.hold(a as unknown as HTMLElement)?.text).toBe('第一条')
+  video.currentTime = .7
+  event('timeupdate')
+  expect(a.animation.playState).toBe('paused')
+  expect(a.animation.currentTime).toBe(0)
+  expect(b.animation.playState).toBe('running')
+  expect(b.animation.currentTime).toBe(700)
+  view.hold()
+  expect(a.animation.currentTime).toBe(700)
+  view.dispose()
+})
+
+test('a dense seek fills the whole crossing rather than just the last 128 messages', async () => {
+  const lines = Array.from({length:12500}, (_, i) => comment(i, '弹' + i))
+  const {video, visible, event, view} = renderer(async () => lines)
+  await vi.advanceTimersByTimeAsync(0)
+  video.currentTime = 12
+  event('seeked')
+  const positions = Array.from(visible, l => l.animation.currentTime)
+  expect(positions.some(pos => pos > 4000)).toBe(true)
+  expect(positions.some(pos => pos < 1200)).toBe(true)
+  expect(visible.size).toBeLessThanOrEqual(100)
   view.dispose()
 })

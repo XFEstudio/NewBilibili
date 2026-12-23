@@ -106,6 +106,8 @@ internal sealed partial class AppWindow : Form
                 }
                 var route = _playback.StartsWith("ep") ? "https://www.bilibili.com/bangumi/play/" + _playback :
                     _playback.StartsWith("live") ? "https://live.bilibili.com/" + _playback[4..] : _playback;
+                if (_probe == PlaybackProbe.Cache)
+                    await web.AddScriptToExecuteOnDocumentCreatedAsync("localStorage.setItem('cacheUntilEnd','true')");
                 if (_probe == PlaybackProbe.Quality)
                     await web.AddScriptToExecuteOnDocumentCreatedAsync("window.__newbilibiliQualityProbe = {}");
                 web.Navigate(BrowserPolicy.Home + "#" + route);
@@ -115,6 +117,8 @@ internal sealed partial class AppWindow : Form
                     PlaybackProbe.Quality => await QualityCapture.RunAsync(web, _capture, ct),
                     _ => await SmokeCapture.PlayAsync(web, _capture, ct)
                 };
+                if (_probe == PlaybackProbe.Cache)
+                    await web.ExecuteScriptAsync("localStorage.removeItem('cacheUntilEnd')");
                 ExitCode = passed ? 0 : 3;
                 Close();
                 return;

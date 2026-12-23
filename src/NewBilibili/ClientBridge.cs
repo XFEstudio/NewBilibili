@@ -22,6 +22,7 @@ internal sealed class ClientBridge : IDisposable
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly AppWindow _window;
     private readonly CoreWebView2 _app;
+    private readonly Dictionary<long, CancellationTokenSource> _downloads = new();
     private LoginAttempt? _login;
     private CancellationTokenSource _session = new();
     private bool _disposed;
@@ -89,6 +90,9 @@ internal sealed class ClientBridge : IDisposable
             Post(new { id, result });
         }
         catch (OperationCanceledException) { Post(new { id, error = "请求已取消，请刷新后重试。" }); }
+        catch (InvalidDataException) { Post(new { id, error = "未获取到有效的媒体文件。" }); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { Post(new { id, error = "保存失败，请检查磁盘空间和目录权限。" }); }
         catch (ArgumentException) { Post(new { id, error = "请求参数无效。" }); }
         catch (HttpRequestException) { Post(new { id, error = "暂时无法连接哔哩哔哩，请检查网络后重试。" }); }
         catch (ApiError error) { Post(new { id, error = error.Message }); }
@@ -100,6 +104,17 @@ internal sealed class ClientBridge : IDisposable
         var p = request.Params;
         switch (request.Method)
         {
+            case "cancelDownload" when p?.Cid > 0:
+                if (_downloads.TryGetValue(p.Cid, out var download)) download.Cancel();
+                return true;
+            case "openFolder" when p?.Source is "video" or "image":
+                var folder = MediaFolder(p.Source == "video");
+                Directory.CreateDirectory(folder);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
+                return true;
+            case "saveImage" when p?.Query != null:
+                using (var client = MediaClient())
+                    return await new MediaFiles(client).SaveImageAsync(p.Query, MediaFolder(false), ct);
             case "desktopState":
                 return _window.DesktopState();
             case "startup" or "closeAction" or "resolveClose" or "shortcut" or "pinTaskbar":
@@ -134,13 +149,29 @@ internal sealed class ClientBridge : IDisposable
                 await _app.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.Cookies);
                 _window.AuthenticationChanged();
                 return true;
-            case "profile" or "videos" or "following" or "folders" or "later" or "explore" or "follow" or "liveSend"
+            case "downloadVideo" or "profile" or "videos" or "following" or "folders" or "later" or "explore" or "follow" or "liveSend"
                 or "details" or "streams" or "actions" or "related" or "comments" or "replies" or "commentDetail" or "like" or "coin"
-                or "favoriteFolders" or "favorite" or "comment" or "commentLike" or "submitReport" or "reportReasons" or "report" or "danmaku" or "sendDanmaku":
+                or "favoriteFolders" or "favorite" or "comment" or "commentLike" or "submitReport" or "reportReasons" or "report" or "danmaku" or "deleteComment" or "blockUser" or "danmakuLike" or "sendDanmaku":
                 return await QueryAsync(request.Method, p, ct);
             default:
                 throw new ArgumentException();
         }
+    }
+
+    private static string MediaFolder(bool video)
+    {
+        var path = Environment.GetFolderPath(video ? Environment.SpecialFolder.MyVideos : Environment.SpecialFolder.MyPictures,
+            Environment.SpecialFolderOption.Create);
+        if (string.IsNullOrEmpty(path)) throw new IOException();
+        return Path.Combine(path, "NewBilibili");
+    }
+
+    private HttpClient MediaClient()
+    {
+        var client = new HttpClient(_transport, false);
+        client.DefaultRequestHeaders.Referrer = new Uri("https://www.bilibili.com/");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(_app.Settings.UserAgent);
+        return client;
     }
 
     private void CancelLogin()
@@ -220,10 +251,30 @@ internal sealed class ClientBridge : IDisposable
                 await api.SetLaterAsync(bv, add, Csrf(), ct);
                 return true;
             }
+            if (method == "blockUser" && p?.Add is bool block && p.Mid > 0)
+            {
+                await new ExploreApi(http).BlockAsync(p.Mid, block, Csrf(), ct);
+                return true;
+            }
             if (method == "follow" && p?.Add is bool follow && p.Id > 0)
             {
                 await new ExploreApi(http).FollowAsync(p.Id, follow, Csrf(), ct);
                 return true;
+            }
+            if (method == "downloadVideo" && p?.Cid > 0)
+            {
+                using var job = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                if (!_downloads.TryAdd(p.Cid, job)) throw new ApiError("当前视频已在下载");
+                try
+                {
+                    var streams = await player.GetStreamsAsync(p.Bvid, p.Cid, p.EpId, p.Quality, true, job.Token);
+                    using var client = MediaClient();
+                    var progress = new Progress<int>(percent => Post(new { @event = "download", p.Cid, percent }));
+                    var path = await new MediaFiles(client).SaveVideoAsync(streams, p.Text ?? p.Cid.ToString(),
+                        MediaFolder(true), progress, job.Token);
+                    return new { path, streams.Label };
+                }
+                finally { _downloads.Remove(p.Cid); }
             }
             object result = method switch
             {
@@ -245,10 +296,14 @@ internal sealed class ClientBridge : IDisposable
                 "reportReasons" when p?.Source != null => await player.ReportReasonsAsync(p.Source, ct),
                 "submitReport" when p?.Source != null && p.Reason is int reason =>
                     await player.SubmitReportAsync(p.Source, p.Aid, p.Cid, p.Mid, p.CommentId, reason, p.Version, p.Text, Csrf(), ct),
+                "deleteComment" when p?.Aid > 0 && p.CommentId != null =>
+                    await player.DeleteCommentAsync(p.Aid, p.CommentId, Csrf(), ct),
                 "commentLike" when p?.Aid > 0 && p.Add is bool commentLike && p.CommentId != null =>
                     await player.SetCommentLikeAsync(p.Aid, p.CommentId, commentLike, Csrf(), ct),
                 "comment" when p?.Text != null => await player.AddCommentAsync(p.Aid, p.Text, p.Root, p.Parent, Csrf(), ct),
                 "report" when p?.Aid > 0 => await player.ReportAsync(p.Aid, p.Cid, p.Progress, Csrf(), ct),
+                "danmakuLike" when p?.Cid > 0 && p.Add is bool dmLike && p.CommentId != null =>
+                    await player.SetDanmakuLikeAsync(p.Cid, p.CommentId, dmLike, Csrf(), ct),
                 "danmaku" when p?.Cid > 0 => await new DanmakuApi(http).GetAsync(p.Cid, p.Segment, ct),
                 "sendDanmaku" when p?.Text != null => await new DanmakuApi(http).SendAsync(
                     p.Aid, p.Cid, p.Progress, p.Mode, p.Color, p.Text, Csrf(), ct),

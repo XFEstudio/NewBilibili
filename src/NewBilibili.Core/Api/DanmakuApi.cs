@@ -4,7 +4,8 @@ using System.Text.Json;
 namespace NewBilibili.Core.Api;
 
 // Progress is always measured from the beginning of the current part, in milliseconds.
-public sealed record DanmakuItem(int Progress, int Mode, int Color, string Text, int FontSize = 25, string? Id = null);
+public sealed record DanmakuItem(int Progress, int Mode, int Color, string Text, int FontSize = 25, string? Id = null,
+    string? Sender = null, long? Time = null);
 
 public sealed class DanmakuApi(HttpClient http)
 {
@@ -21,8 +22,8 @@ public sealed class DanmakuApi(HttpClient http)
         // Never forward raw protobuf, scripts, sender identifiers or HTML/JSON errors to the UI.
         if (response.Content.Headers.ContentType?.MediaType is "application/json" or "text/html")
             throw new InvalidOperationException("暂时无法获取弹幕");
-        await response.Content.LoadIntoBufferAsync(2 * 1024 * 1024)
-            .WaitAsync(TimeSpan.FromSeconds(12), ct).ConfigureAwait(false);
+        await response.Content.LoadIntoBufferAsync(48 * 1024 * 1024)
+            .WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
         var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         return DanmakuSegment.Parse(bytes);
     }

@@ -1,5 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { Check, Clock3, Copy, Folder, ListVideo, LoaderCircle, Play, X } from 'lucide-react'
+import { Check, Clock3, Copy, Folder, ChevronDown, LoaderCircle, Play, X } from 'lucide-react'
+import { DanmakuIcon } from './DanmakuIcon'
+import { DownloadButton } from './Download'
+import { Preview } from './HoverPreview'
 import { request } from './bridge'
 import { CreatorPanel } from './Creator'
 import { ReportButton } from './Report'
@@ -90,17 +93,20 @@ function Reactions({details, part}: {details: Details; part: Part}) {
   }, [])
   return <div className="reactions">
     <button aria-label={liked ? "取消点赞" : "点赞"} className={liked ? 'on' : ''} aria-pressed={liked} title="点赞" aria-keyshortcuts="Q" disabled={busy} onClick={like}>
-      <ReactionIcon kind="like"/>{likes ? formatCount(likes) : '点赞'}<kbd>Q</kbd></button>
+      <ReactionIcon kind="like"/>{likes ? formatCount(likes) : '点赞'}</button>
     <button aria-label="投币" className={contributed ? 'on' : ''} disabled={busy} title="投币" aria-keyshortcuts="W" onClick={() => prepare('coin')}>
-      <ReactionIcon kind="coin"/>{coins ? formatCount(coins) : '投币'}<kbd>W</kbd></button>
+      <ReactionIcon kind="coin"/>{coins ? formatCount(coins) : '投币'}</button>
     <button aria-label="收藏" className={saved ? 'on' : ''} aria-pressed={saved} disabled={busy} title="收藏" aria-keyshortcuts="E" onClick={() => prepare('favorite')}>
-      <ReactionIcon kind="star"/>{favorites ? formatCount(favorites) : saved ? '已收藏' : '收藏'}<kbd>E</kbd></button>
-    {bvid && !epId && <button title="稍后再看" onClick={() => void setLater(bvid, !later.has(bvid))}>
-      {later.has(bvid) ? <Check/> : <Clock3/>}<span>稍后再看</span></button>}
-    <button title="复制链接" onClick={() => void navigator.clipboard.writeText(epId ? 'https://www.bilibili.com/bangumi/play/ep' + epId :
-      videoUrl(bvid) + (part.part > 1 ? '?p=' + part.part : '')).then(
-        () => notify('链接已复制'), () => notify('无法访问剪贴板'))}><Copy/><span>复制链接</span></button>
-    <ReportButton target={{source:'video', aid, label:details.video.title}}/>
+      <ReactionIcon kind="star"/>{favorites ? formatCount(favorites) : saved ? '已收藏' : '收藏'}</button>
+    <div className="watch-tools">
+      <DownloadButton part={part} title={details.video.title}/>
+      {bvid && !epId && <button title="稍后再看" onClick={() => void setLater(bvid, !later.has(bvid))}>
+        {later.has(bvid) ? <Check/> : <Clock3/>}<span>稍后再看</span></button>}
+      <button title="复制链接" onClick={() => void navigator.clipboard.writeText(epId ? 'https://www.bilibili.com/bangumi/play/ep' + epId :
+        videoUrl(bvid) + (part.part > 1 ? '?p=' + part.part : '')).then(
+          () => notify('链接已复制'), () => notify('无法访问剪贴板'))}><Copy/><span>复制</span></button>
+      <ReportButton target={{source:'video', aid, label:details.video.title}}/>
+    </div>
     <dialog className="reaction-dialog" ref={modal} onCancel={() => setChoice(undefined)}>
       <div className="row"><h2>{choice === 'coin' ? '为视频投币' : '选择收藏夹'}</h2>
         <button title="关闭" onClick={() => setChoice(undefined)}><X/></button></div>
@@ -138,7 +144,7 @@ function Related({items}: {items: Video[]}) {
   return <section className="related">
     <h2>相关推荐</h2>
     {items.map(v => <button key={v.bvid} onClick={() => open(playbackUrl(v))}>
-      <div><img src={thumbnail(v.cover)} loading="lazy" alt=""/><time>{duration(v.duration)}</time></div>
+      <div><img src={thumbnail(v.cover)} loading="lazy" alt=""/><Preview video={v}/><time>{duration(v.duration)}</time></div>
       <div><strong title={v.title}>{v.title}</strong><small className="truncate">{v.author}</small>
         {v.views != null && <small><Play size={11}/>{formatCount(v.views)}</small>}</div>
     </button>)}
@@ -184,20 +190,26 @@ export function Watch({query}: {query: string}) {
     <section className="watch-main">
       <div className="watch-stage">
         <Player autoNext={autoNext} part={part} related={related} title={v.title} poster={v.cover} start={target.start} next={next && (() => play(next))}/>
-        <h1 className="truncate" title={v.title}>{v.title}</h1>
+        <button className="watch-boundary" aria-label="查看视频简介和评论" title="查看视频简介和评论"
+          onClick={e => e.currentTarget.parentElement?.nextElementSibling?.scrollIntoView({behavior:'smooth'})}><ChevronDown size={14}/></button>
+      </div>
+      <div className="watch-below">
+        {details.description && <details className="intro" open><summary>视频简介</summary><p>{details.description}</p></details>}
+        <Comments aid={part.aid} total={details.replies}/>
+      </div>
+    </section>
+    <div className="watch-side">
+      {v.mid > 0 && <CreatorPanel key={v.mid + ":" + profile.mid} video={v}/>}
+      <div className="watch-info">
+        <h1 title={v.title}>{v.title}</h1>
         <div className="watch-stats">
           {v.views != null && <span><Play size={14}/>{formatCount(v.views)} 播放</span>}
-          {v.danmaku != null && <span><ListVideo size={15}/>{formatCount(v.danmaku)} 弹幕</span>}
+          {v.danmaku != null && <span><DanmakuIcon size={16}/>{formatCount(v.danmaku)} 弹幕</span>}
           {!!v.published && <span>{age(v.published)}</span>}
           {v.bvid && <span>{v.bvid}</span>}
         </div>
         <Reactions key={part.aid + ":" + profile.mid} details={details} part={part}/>
       </div>
-      {details.description && <details className="intro" open><summary>视频简介</summary><p>{details.description}</p></details>}
-      <Comments aid={part.aid} total={details.replies}/>
-    </section>
-    <div className="watch-side">
-      {v.mid > 0 && <CreatorPanel key={v.mid + ":" + profile.mid} video={v}/>}
       {parts.length > 1 && <section className="chapters">
         <h2>选集 <small>{parts.indexOf(part) + 1} / {parts.length}</small>
           <label><input type="checkbox" checked={autoNext} onChange={e => {
@@ -207,7 +219,7 @@ export function Watch({query}: {query: string}) {
         </h2>
         <div>{parts.map(item => <button className={item === part ? 'selected' : ''} key={item.cid} onClick={() => play(item)}>
           <span className="truncate">{epId ? '' : 'P' + item.part + '  '}{item.title}</span>
-          <time>{duration(item.duration)}</time></button>)}</div>
+          <time>{duration(item.duration)}</time><Preview video={item} floating/></button>)}</div>
       </section>}
       {!epId && <Related items={related}/>}
     </div>

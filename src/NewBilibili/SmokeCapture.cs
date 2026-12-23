@@ -54,6 +54,8 @@ internal static class SmokeCapture
                 live: !!document.querySelector('.ex-room'),
                 local: location.origin === 'https://app.newbilibili.local',
                 viewport: [innerWidth,innerHeight,devicePixelRatio],
+                cache: document.querySelector('.cinema')?.dataset.cache,
+                divider: box('.watch-boundary'), info: box('.watch-info'), buttons: box('.reactions'),
                 screen: box('video'), controls: box('.deck'), composer: box('.dm-bar'),
                 send: box('.dm-send'), volumeBox: box('.volume-number'), author: box('.creator-panel'),
                 related: box('.watch-side'), intro: box('.intro'), comments: box('.watch-comments'),

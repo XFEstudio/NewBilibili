@@ -145,11 +145,12 @@ public sealed partial class PlaybackApi(HttpClient http)
         if (string.IsNullOrWhiteSpace(csrf)) throw new InvalidOperationException("请先登录哔哩哔哩");
         values.Add("csrf", csrf);
         using var form = new FormUrlEncodedContent(values);
-        await ReadAsync(route, ct, form);
+        var existing = route == "x/v2/dm/thumbup/add" ? (values["op"] == "1" ? 65006 : 65004) : (int?)null;
+        await ReadAsync(route, ct, form, existing);
         return true;
     }
 
-    private async Task<JsonElement> ReadAsync(string route, CancellationToken ct, FormUrlEncodedContent? form = null)
+    private async Task<JsonElement> ReadAsync(string route, CancellationToken ct, FormUrlEncodedContent? form = null, int? existing = null)
     {
         const string limited = "哔哩哔哩暂时限制了请求，请稍后重试";
         const string uncertain = "操作结果未确认，请刷新查看，避免重复提交";
@@ -172,6 +173,7 @@ public sealed partial class PlaybackApi(HttpClient http)
                     var data = root.Field(route.StartsWith("pgc/", StringComparison.Ordinal) ? "result" : "data");
                     if (data.ValueKind == JsonValueKind.Undefined) throw BiliJson.InvalidResponse();
                     return data.Clone();
+                case int code when code == existing: return default;
                 case -101 or -111: throw new InvalidOperationException("请先登录哔哩哔哩，如已登录请重新登录");
                 case -352 or -412 or -509 or -799: throw new InvalidOperationException(limited);
                 case -403 or -10403 or -10404 or 12045: throw new InvalidOperationException("当前账号或地区无权访问该内容");

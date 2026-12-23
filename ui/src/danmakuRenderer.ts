@@ -1,4 +1,4 @@
-import { firstAfter, Lanes, segmentsAt, type Danmaku } from './danmakuTiming'
+import { Admission, firstAfter, Lanes, segmentsAt, type Danmaku } from './danmakuTiming'
 
 export type DMSettings = {
   enabled: boolean
@@ -27,6 +27,7 @@ function standardFontSize(height: number) {
 }
 
 interface Active {
+  item: Danmaku
   element: HTMLElement
   animation: Animation
   start: number
@@ -36,8 +37,10 @@ interface Active {
 // Let the compositor move a bounded set of short text layers. No React updates or
 // canvas repaints per frame. The media clock, never wall time, drives placement.
 export function renderDanmaku(video: HTMLVideoElement, overlay: HTMLElement, prefs: DMSettings,
-  load: (segment: number) => Promise<Danmaku[]>, onError: (message: string) => void) {
+  load: (segment: number) => Promise<Danmaku[]>, onError: (message: string) => void, onRelease?: () => void) {
   const sections = new Map<number, Danmaku[] | 'pending' | 'failed'>()
+  let held: Active | undefined
+  let admission: Admission
   const active = new Set<Active>()
   const measure = document.createElement('canvas').getContext('2d')!
   let timer = 0, last = -1, stopped = false, buffering = false
@@ -49,6 +52,8 @@ export function renderDanmaku(video: HTMLVideoElement, overlay: HTMLElement, pre
   let error = false
 
   function reset() {
+    if (held) onRelease?.()
+    held = undefined
     for (const item of active) item.animation.cancel()
     active.clear()
     overlay.replaceChildren()
@@ -58,23 +63,28 @@ export function renderDanmaku(video: HTMLVideoElement, overlay: HTMLElement, pre
     fontScale = (base / 25) * prefs.size / 100
     const usable = Math.floor(height * (prefs.avoidSubtitle ? .85 : 1)) - 8
     lanes = new Lanes(width, Math.max(0, usable), prefs.speed, prefs.area)
+    const rows = Math.ceil(usable * prefs.area / 100 / (25 * fontScale + 6))
+    const budget = Math.max(100, Math.min(420, Math.ceil(rows * width / (95 * fontScale))))
+    admission = new Admission(budget, lanes.horizon)
     motion = 0
     last = -1
   }
 
   function add(item: Danmaku, now: number, mine = false) {
-    if (active.size >= 100 || !width) return
+    if (!width || (!mine && active.size >= admission.limit)) return
     const fixed = item.mode === 4 || item.mode === 5
     const size = Math.round(Math.max(8, Math.min(96, (item.fontSize || 25) * fontScale)))
     const line = size + 6
+    const elapsed = Math.max(0, (now - item.progress) * mediaScale)
+    const start = motion - elapsed
+    if (!mine && !admission.ready(start)) return
     const weight = prefs.bold === false ? 'normal' : 'bold'
     const font = weight + ' ' + size + 'px "SimHei", "Microsoft JhengHei", "Microsoft YaHei UI", sans-serif'
     measure.font = font
     const textWidth = Math.ceil(measure.measureText(item.text).width) + 6
-    const elapsed = Math.max(0, (now - item.progress) * mediaScale)
-    const start = motion - elapsed
     const place = lanes.place(item.mode, start, fixed ? Math.min(width, textWidth) : textWidth, line)
     if (!place || place.ms <= elapsed) return
+    if (!mine) admission.take()
     const element = document.createElement('span')
     element.textContent = item.text
     if (item.id) element.dataset.dmId = item.id
@@ -90,7 +100,7 @@ export function renderDanmaku(video: HTMLVideoElement, overlay: HTMLElement, pre
       transform: 'translate3d(' + x + 'px,0,0)',
     })), {duration: place.ms, fill: 'both'})
     animation.currentTime = elapsed
-    active.add({element, animation, start, end: start + place.ms})
+    active.add({item, element, animation, start, end: start + place.ms})
   }
 
   const lookback = () => lanes.horizon * (prefs.sync ? 1 : video.playbackRate)
@@ -136,7 +146,7 @@ export function renderDanmaku(video: HTMLVideoElement, overlay: HTMLElement, pre
     }
 
     for (const item of active) {
-      if (item.end > motion) continue
+      if (item === held || item.end > motion) continue
       item.animation.cancel()
       item.element.remove()
       active.delete(item)
@@ -149,8 +159,9 @@ export function renderDanmaku(video: HTMLVideoElement, overlay: HTMLElement, pre
       const list = sections.get(segment)
       if (!Array.isArray(list)) continue
       const end = firstAfter(list, now)
-      // Catch up on a seek without replaying a dense burst from the entire segment.
-      const begin = Math.max(firstAfter(list, last < 0 ? Math.max(-1, now - horizon) : last), end - 128)
+      // Reconstruct the entire visible time window after a seek. Admission
+      // limits work per interval so earlier visible lines are never cut off.
+      const begin = firstAfter(list, last < 0 ? Math.max(-1, now - horizon) : last)
       for (let i = begin; i < end; i++) add(list[i], now)
       if (end < list.length) wake = Math.min(wake, list[end].progress)
     }
@@ -158,6 +169,7 @@ export function renderDanmaku(video: HTMLVideoElement, overlay: HTMLElement, pre
     last = now
     const rate = prefs.sync ? video.playbackRate : 1
     for (const item of active) {
+      if (held === item) continue
       const a = item.animation
       if (a.playbackRate !== rate) a.playbackRate = rate
       if (paused && a.playState !== 'paused') a.pause()
@@ -181,6 +193,14 @@ export function renderDanmaku(video: HTMLVideoElement, overlay: HTMLElement, pre
   reset()
   sync()
   return {
+    hold(element?: HTMLElement) {
+      if (held) held.element.classList.remove('held')
+      held = element ? Array.from(active).find(row => row.element === element) : undefined
+      held?.animation.pause()
+      held?.element.classList.add('held')
+      sync()
+      return held?.item
+    },
     sent(item: Danmaku) {
       const now = Math.floor(video.currentTime * 1000)
       if (Math.abs(now - item.progress) < 5000) {

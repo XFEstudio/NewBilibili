@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Ban, Check, CircleMinus, Clock3, Copy, Ellipsis, Flag, ImageOff, ListVideo, UserRound } from 'lucide-react'
+import { DanmakuIcon } from './DanmakuIcon'
 import { HoverPreview } from './HoverPreview'
 import { Parts } from './Parts'
 import { openReport } from './Report'
@@ -66,7 +67,7 @@ function VideoCard({video: v, rank, onRemove, home, parts, preview, hover}: Card
     if (ok && hasLater) onRemove?.(v.bvid)
   }
   return <article className="video-card" data-bvid={v.bvid} data-followed={!!v.followed} onContextMenu={showMenu}>
-    <div className="thumbnail" onPointerEnter={e => { if (e.pointerType !== 'touch') hover?.(v.bvid) }}
+    <div className="thumbnail" onPointerEnter={e => { if (e.pointerType !== 'touch') hover?.(v.epId ? "ep"+v.epId : v.bvid) }}
       onPointerLeave={() => hover?.()} onPointerDown={() => hover?.()}>
       <button className="watch" aria-label={'播放 ' + v.title} onClick={play}>
         <Cover url={v.cover} />
@@ -78,7 +79,7 @@ function VideoCard({video: v, rank, onRemove, home, parts, preview, hover}: Card
             <rect x="2" y="2" width="16" height="16" rx="4.2" stroke="currentColor" fill="none"/>
             <path d="M8 6.6 13.2 10 8 13.4Z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/>
           </svg>{formatCount(v.views)}</span>}
-          {v.danmaku != null && <span className="danmaku"><ListVideo />{formatCount(v.danmaku)}</span>}
+          {v.danmaku != null && <span className="danmaku" title="弹幕数"><DanmakuIcon />{formatCount(v.danmaku)}</span>}
           {v.progress != null && v.progress > 0 && !v.views &&
             <span>{v.progress >= v.duration ? '已看完' : '看到 ' + duration(v.progress)}</span>}
           <time>{v.duration ? duration(v.duration) : ''}</time>
@@ -123,7 +124,7 @@ function VideoCard({video: v, rank, onRemove, home, parts, preview, hover}: Card
   </article>
 }
 
-export function Cards({videos, ranking, home, onRemove, previewEnabled, parts}: {
+export function Cards({videos, ranking, home, onRemove, previewEnabled = true, parts}: {
   videos: Video[]; ranking?: boolean; home?: boolean; previewEnabled?: boolean; parts?: boolean; onRemove?: (id: string) => void
 }) {
   const {profile} = useSession()
@@ -154,7 +155,7 @@ export function Cards({videos, ranking, home, onRemove, previewEnabled, parts}: 
   return <div className="cards">
     {videos.map((video, i) =>
       <VideoCard key={video.epId ?? video.bvid} video={video} rank={ranking ? i+1 : undefined} home={home} onRemove={onRemove}
-        parts={parts} hover={previewEnabled ? hover : undefined} preview={previewEnabled && video.bvid === preview} />)}
+        parts={parts} hover={previewEnabled ? hover : undefined} preview={previewEnabled && !!preview && (video.epId ? "ep"+video.epId : video.bvid) === preview} />)}
   </div>
 }
 

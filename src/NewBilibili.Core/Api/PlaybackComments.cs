@@ -81,6 +81,12 @@ public sealed partial class PlaybackApi
             images.Length > 0 ? images : null, emotes.Count > 0 ? emotes : null);
     }
 
+    public Task<bool> DeleteCommentAsync(long aid, string commentId, string csrf, CancellationToken ct) =>
+        WriteAsync("x/v2/reply/del", new()
+        {
+            ["type"] = "1", ["oid"] = Id(aid), ["rpid"] = CommentId(commentId)
+        }, csrf, ct);
+
     public Task<bool> SetCommentLikeAsync(long aid, string commentId, bool add, string csrf, CancellationToken ct)
     {
         return WriteAsync("x/v2/reply/action", new()

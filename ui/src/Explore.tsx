@@ -14,6 +14,7 @@ import { Photos, RichText } from './Photos'
 import { ReportButton } from './Report'
 import type { Creator, Page, Video } from './types'
 import { age, formatCount, spaceUrl, thumbnail, videoUrl } from './utils'
+import { Preview } from './HoverPreview'
 import { Blank, PageEnd, Refresh } from './Views'
 import './explore.css'
 
@@ -307,7 +308,7 @@ function Catalog() {
     <Paged<Show> source="bangumi" query={category} rowKey={show => show.id}>
       {items => <div className="ex-posters">
         {items.map(show => <button key={show.id} onClick={() => open(seriesUrl(show.id))} title={show.title}>
-          <span className="watch"><Cover src={show.cover} poster/>
+          <span className="watch"><Cover src={show.cover} poster/><Preview video={{bvid:"",seasonId:show.id}}/>
             {show.tag && <span className="follow-label">{show.tag}</span>}
             {show.score && <span className="ex-score"><Star size={13}/>{show.score}</span>}
           </span>
@@ -331,7 +332,7 @@ function Season({id}: {id: number}) {
   if (!show) return <Status {...series}/>
   return <>
     <section className="ex-series">
-      <div className="watch"><Cover src={show.cover} poster/></div>
+      <div className="watch"><Cover src={show.cover} poster/><Preview video={{bvid:"",epId:show.episodes[0]?.id}}/></div>
       <div>
         <h1>{show.title}</h1>
         <p className="row ex-sub">{show.score && <strong><Star size={15}/>{show.score}</strong>}{show.status}</p>
@@ -348,6 +349,7 @@ function Season({id}: {id: number}) {
     {!show.episodes.length ? <Blank message="暂无可播放的剧集"/> : <div className="ex-episodes">
       {show.episodes.map(ep => <button key={ep.id} title={ep.title || ep.name} onClick={() => open(episodeUrl(ep.id))}>
         <span className="truncate">{ep.name} {ep.title}</span>
+        <Preview floating video={{bvid:'', epId:ep.id}}/>
         {ep.tag && <small>{ep.tag}</small>}
       </button>)}
     </div>}
@@ -384,13 +386,14 @@ function Space({id}: {id: number}) {
   const {profile} = useSession()
   const user = useResource<SpaceInfo>({source: 'space', id})
   const [tab, setTab] = useState(profile.loggedIn ? 'uploads' : 'recent')
+  const [order, setOrder] = useState('pubdate')
   const [cached] = useState(() => cachedUploads(profile, id))
   const fallback = cached.length === 0 ? undefined : (message: string, retry: () => void) => <>
     <div className="notice row">
       <span>{message} 以下仅显示本次在客户端加载过的作品。</span>
       <button className="text-btn" onClick={retry}>重试</button>
     </div>
-    <Cards videos={cached} parts/>
+    <Cards videos={[...cached].sort((a,b) => order === 'click' ? (b.views ?? 0) - (a.views ?? 0) : (b.published ?? 0) - (a.published ?? 0))} parts/>
   </>
   if (user.error && fallback) return <>
     <Header title={cached[0].author}/>
@@ -412,8 +415,13 @@ function Space({id}: {id: number}) {
       <Follow user={info}/>
       <ReportButton target={{source:"user", mid:id, label:info.name}} compact/>
     </section>
-    <Tabs tabs={[['recent', '近期作品'], ['uploads', '全部投稿'], ['collections', '合集和系列'], ['spacePosts', '动态']]} value={tab} change={setTab}/>
-    {tab === 'collections' ? <Collections user={info}/> : tab === 'spacePosts' ? <AllPosts mid={id}/> : <Paged<Video> source={tab as Source} id={id} query={info.name} rowKey={v => v.bvid} fallback={fallback}
+    <div className="space-tools"><Tabs tabs={[['recent', '近期作品'], ['uploads', '全部投稿'], ['collections', '合集和系列'], ['spacePosts', '动态']]} value={tab} change={setTab}/>
+      {(tab === 'uploads' || tab === 'recent') && <div className="space-sort">
+        {['pubdate','click'].map(o => <button key={o} aria-pressed={tab === 'uploads' && o === order}
+          onClick={() => { setTab('uploads'); setOrder(o) }}>{o === 'pubdate' ? '最新发布' : '最多播放'}</button>)}
+      </div>}
+    </div>
+    {tab === 'collections' ? <Collections user={info}/> : tab === 'spacePosts' ? <AllPosts mid={id}/> : <Paged<Video> key={tab+order} source={tab as Source} id={id} query={tab === 'uploads' ? order : info.name} rowKey={v => v.bvid} fallback={fallback}
       empty={tab === 'recent' ? '暂时没有近期作品，可查看全部投稿或动态。' : '暂无视频'}>
       {items => <Cards videos={items} parts/>}
     </Paged>}
@@ -442,7 +450,8 @@ function PostCard({post}: {post: Post}) {
     {post.text && <p><RichText text={post.text} emotes={post.emotes}/></p>}
     {!!post.images.length && <Photos images={post.images}/>}
     {media && target && <button className="ex-attachment" onClick={() => open(target)}>
-      <span className="watch"><Cover src={media.cover}/></span>
+      <span className="watch"><Cover src={media.cover}/>
+        {!media.roomId && <Preview video={{bvid:media.bvid ?? '', epId:media.episodeId, seasonId:media.seasonId}}/>}</span>
       <span>{media.title || '播放'}<small>{media.roomId ? <Radio size={16}/> : <CirclePlay size={16}/>}
         {media.roomId ? '进入直播间' : media.bvid ? '播放视频' : '查看剧集'}</small>
       </span>

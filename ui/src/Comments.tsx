@@ -1,5 +1,5 @@
-import { createContext, useContext, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, CornerUpLeft, Quote } from 'lucide-react'
+import { createContext, useEffect, useEffectEvent, useContext, useRef, useState } from 'react'
+import { ChevronDown, ChevronUp, CornerUpLeft, Copy, Ellipsis, Link, Quote, Ban, Trash2 } from 'lucide-react'
 import { ReactionIcon } from './ReactionIcons'
 import { ReportButton } from './Report'
 import { Photos, RichText } from './Photos'
@@ -34,7 +34,11 @@ function useCommentPages(aid: number, root?: string) {
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
-  return {rows, more: !!cursor, end: <PageEnd busy={busy} more={!!cursor} progress={cursor} load={load} retry={load} error={error}/>}
+  const initial = useEffectEvent(() => { if (cursor === '1' && !busy && !error) void load() })
+  return {rows, more: !!cursor, initial, end: root ?
+    <button className="reply-toggle reply-more" disabled={busy} onClick={() => void load()}>
+      {busy ? '正在加载…' : error ? '加载失败，点击重试' : '查看更多回复'}
+    </button> : <PageEnd busy={busy} more={!!cursor} progress={cursor} load={load} retry={load} error={error}/>}
 }
 
 function Editor({aid, target, quote, close}: {
@@ -109,17 +113,57 @@ function ParentQuote({aid, root, parent, name, source}: {
 }
 
 type Reaction = {liked: boolean; likes: number; busy?: boolean}
-const CommentLikes = createContext<{states: Record<string, Reaction>; toggle: (comment: VideoComment) => void}>({
-  states: {}, toggle: () => {}
+const CommentLikes = createContext<{removed: Set<string>; blocked: Set<number>; remove: (id:string) => void; block: (id:number,add:boolean) => void; states: Record<string, Reaction>; toggle: (comment: VideoComment) => void}>({
+  removed:new Set(), blocked:new Set(), remove:() => {}, block:() => {}, states: {}, toggle: () => {}
 })
 
 function CommentItem({aid, root, comment, visible, onEditing}: {
   aid: number; root: string; comment: VideoComment; visible?: Map<string, VideoComment>
   onEditing?: (item: VideoComment, active: boolean) => void
 }) {
-  const {open, login, profile} = useSession()
+  const {open, login, profile, notify} = useSession()
+  const [menu, setMenu] = useState<'up'|'down'>()
+  const menuRoot = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    const outside = (e: Event) => { if (!menuRoot.current?.contains(e.target as Node)) setMenu(undefined) }
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(undefined) }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [menu])
+  function copy(value: string) {
+    void navigator.clipboard.writeText(value).then(() => notify('已复制'), () => notify('无法访问剪贴板'))
+  }
   const [editing, setEditing] = useState<'reply' | 'quote'>()
-  const {states, toggle} = useContext(CommentLikes)
+  const {states, toggle, removed, blocked, remove, block} = useContext(CommentLikes)
+  const [pending, setPending] = useState(false)
+  const confirm = useRef<HTMLDialogElement>(null)
+  const [asking, setAsking] = useState(false)
+  useEffect(() => { if (asking) confirm.current?.showModal() }, [asking])
+  const mine = profile.loggedIn && profile.mid === comment.mid
+  const banned = blocked.has(comment.mid)
+  const action = mine ? '删除评论' : banned ? '移出黑名单' : '加入黑名单'
+  async function apply() {
+    if (pending) return
+    setPending(true)
+    try {
+      if (mine) {
+        await request('deleteComment', {aid, commentId:comment.id})
+        remove(comment.id)
+        onEditing?.(comment, false)
+      } else {
+        await request('blockUser', {mid:comment.mid, add:!banned})
+        block(comment.mid, !banned)
+      }
+      notify(mine ? '评论已删除' : banned ? '已移出黑名单' : '已加入黑名单')
+    } catch (err) { notify((err as Error).message) }
+    finally { confirm.current?.close(); setPending(false) }
+  }
+  if (removed.has(comment.id)) return null
   const {liked, likes, busy} = states[comment.id] ?? {liked: !!comment.liked, likes: comment.likes}
   const {parent, name, body} = commentText(comment, root)
   function edit(mode?: 'reply' | 'quote') {
@@ -138,12 +182,30 @@ function CommentItem({aid, root, comment, visible, onEditing}: {
       <small>{age(comment.time)}</small>
       <button title={liked ? '取消点赞' : '点赞'} aria-pressed={!!liked} className="comment-like" disabled={busy}
         onClick={() => toggle(comment)}><ReactionIcon kind="like"/>{likes ? formatCount(likes) : '赞'}</button>
-      {!editing && <>
-        <button onClick={() => edit('reply')}>回复</button>
-        <button onClick={() => edit('quote')}><Quote size={13}/>引用</button>
-        {comment.mid !== profile.mid && <ReportButton target={{source:'comment', aid, commentId:comment.id, label:comment.name + ' · ' + body}}/>}
-      </>}
+      {!editing && <button onClick={() => edit('reply')}>回复</button>}
+      <div className="comment-more" ref={menuRoot}>
+        <button title="更多操作" aria-expanded={!!menu} onClick={e =>
+          setMenu(menu ? undefined : window.innerHeight - e.currentTarget.getBoundingClientRect().bottom < 210 ? 'up' : 'down')}>
+          <Ellipsis size={19}/>
+        </button>
+        {menu && <div className="popup" data-side={menu} onClick={() => setMenu(undefined)}>
+          <button onClick={() => copy(comment.text || body)}><Copy/>复制内容</button>
+          <button onClick={() => copy('https://www.bilibili.com/video/av' + aid + '#reply' + comment.id)}><Link/>复制链接</button>
+          <button onClick={() => edit('quote')}><Quote/>引用</button>
+          {!!comment.mid && <button onClick={() => profile.loggedIn ? setAsking(true) : login()}>
+            {mine ? <Trash2/> : <Ban/>}{action}
+          </button>}
+          {comment.mid !== profile.mid && <ReportButton target={{source:'comment', aid, commentId:comment.id, label:comment.name + ' · ' + body}}/>}
+        </div>}
+      </div>
     </div>
+    {asking && <dialog className="reaction-dialog" ref={confirm} onClose={() => setAsking(false)} onCancel={e => { if (pending) e.preventDefault() }}>
+      <h2>{action}</h2>
+      <p>{mine ? '确认删除自己的这条评论？删除后无法恢复。' :
+        '确认将「' + comment.name + '」' + action + '？这会修改你的哔哩哔哩账号黑名单。'}</p>
+      <button className="primary" disabled={pending} onClick={() => void apply()}>确认{action}</button>
+      <button className="text-btn" disabled={pending} onClick={() => confirm.current?.close()}>取消</button>
+    </dialog>}
     {editing && <Editor aid={aid} target={{root, comment}} quote={editing === 'quote'} close={() => edit()}/>}
   </div>
 }
@@ -151,10 +213,11 @@ function CommentItem({aid, root, comment, visible, onEditing}: {
 function Replies({aid, comment}: {aid: number; comment: VideoComment}) {
   const [expanded, setExpanded] = useState(false)
   const [editing, setEditing] = useState<VideoComment[]>([])
-  const {rows, end, more} = useCommentPages(aid, comment.id)
+  const {rows, end, more, initial} = useCommentPages(aid, comment.id)
   const preview = comment.preview?.slice(0, 2) ?? []
   const count = comment.replyCount ?? preview.length
   const auto = count <= 2 && preview.length < count
+  useEffect(() => { if (expanded || auto) initial() }, [expanded, auto])
   const list = (expanded || auto) && rows.length ? rows : preview
   const visible = new Map(list.map(item => [item.id, item]))
   // A hot preview may not be on the first chronological page. Keep open editors
@@ -171,7 +234,7 @@ function Replies({aid, comment}: {aid: number; comment: VideoComment}) {
       if (expanded) event.currentTarget.parentElement?.scrollIntoView({block: 'start'})
       setExpanded(!expanded)
     }}>
-      {expanded ? <><ChevronUp size={15}/>收起回复</> : <><ChevronDown size={15}/>查看全部 {count} 条回复</>}
+      {expanded ? <><ChevronUp size={15}/>收起回复</> : <><ChevronDown size={15}/>查看更多回复（共 {count} 条）</>}
     </button>}
   </div>
 }
@@ -180,6 +243,17 @@ function CommentList({aid}: {aid: number}) {
   const {rows, end} = useCommentPages(aid)
   const {profile, login, notify} = useSession()
   const [states, setStates] = useState<Record<string, Reaction>>({})
+  const [removed, markRemoved] = useState(new Set<string>())
+  const [blocked, markBlocked] = useState(new Set<number>())
+  const remove = (id:string) => markRemoved(ids => new Set(ids).add(id))
+  function block(id:number, add:boolean) {
+    markBlocked(ids => {
+      const next = new Set(ids)
+      if (add) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
   const pending = useRef(new Set<string>())
   async function toggle(comment: VideoComment) {
     if (!profile.loggedIn) return login()
@@ -197,9 +271,9 @@ function CommentList({aid}: {aid: number}) {
       notify((error as Error).message)
     } finally { pending.current.delete(id) }
   }
-  return <CommentLikes.Provider value={{states, toggle}}>
+  return <CommentLikes.Provider value={{states, toggle, removed, blocked, remove, block}}>
     <Editor aid={aid}/>
-    {rows.map(comment => <article key={comment.id} className="comment-thread">
+    {rows.filter(comment => !removed.has(comment.id)).map(comment => <article key={comment.id} className="comment-thread">
       <CommentItem aid={aid} root={comment.id} comment={comment}/>
       {!!(comment.replyCount || comment.preview?.length) && <Replies aid={aid} comment={comment}/>}
     </article>)}

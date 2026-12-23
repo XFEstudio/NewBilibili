@@ -8,6 +8,15 @@
   paint-order: stroke fill;
   text-shadow: 0 1px 2px #0006;
 }
+.screen > .dm-layer span[data-dm-id] { pointer-events: auto; cursor: pointer; }
+.screen > .dm-layer span.held { z-index: 2; background: #121116d9; outline: 1px solid #ff91ba; border-radius: 4px; }
+.dm-popover { position: absolute; z-index: 12; transform: translateX(-50%); width: min(302px, 98%); padding: 9px 12px;
+  background: #211e26f5; color: #fff; border: 1px solid #ffffff24; border-radius: 12px; box-shadow: 0 4px 20px #0006; font-size: 13px; }
+.dm-popover div { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 26px; }
+.dm-popover time { font-size: 11px; color: #c9c1c9; }
+.dm-popover button { gap: 4px; white-space: nowrap; height: 28px; }
+.dm-popover button:is(:hover,[aria-pressed=true]) { color: #ff87b4; }
+.dm-popover svg { width: 15px; height: 15px; }
 .dm-layer .own { outline: 1px solid white; }
 .dm-layer .fixed { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .dm-bar, .dm-input, .dm-options label, .dm-choices, .dm-colors { display: flex; align-items: center; }

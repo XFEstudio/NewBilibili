@@ -1,6 +1,8 @@
 import { useState, type CSSProperties } from 'react'
 import { AppWindow, Check, PanelsTopLeft, RotateCcw, UsersRound, X } from 'lucide-react'
 import { DesktopOptions, LevelingOption } from './DesktopOptions'
+import { request } from './bridge'
+import { continuous, setContinuous, clearVideoCache } from './mediaCache'
 import { DEFAULT_RATIO } from './feed'
 import type { Prefs } from './utils'
 
@@ -45,6 +47,7 @@ export function Settings({prefs, save, separate = false, setSeparate}: Props & W
           <PanelsTopLeft size={17}/>独立窗口</button>
       </div>
     </section>
+    <BufferSettings/>
     <LevelingOption/>
     <DesktopOptions/>
     <section>
@@ -76,6 +79,27 @@ export function Settings({prefs, save, separate = false, setSeparate}: Props & W
       <h2>已隐藏 {prefs.hiddenIds.length} 个视频</h2>
       <button className="text-btn" disabled={!prefs.hiddenIds.length} onClick={() => save({hiddenIds: []})}>全部恢复</button>
     </section>
-    <p>NewBilibili 0.5.0 · 非官方桌面客户端</p>
+    <p>NewBilibili 0.6.0 · 非官方桌面客户端</p>
   </div>
+}
+
+function BufferSettings() {
+  const [full, setFull] = useState(continuous)
+  const [status, setStatus] = useState('')
+  return <section>
+    <h2>视频缓存</h2>
+    <p>按需缓存会提前加载一小段。持续缓存会在播放稳定后，按当前画质从播放位置一直加载到片尾，占用更多流量和磁盘空间。</p>
+    <div className="presets" role="group" aria-label="视频缓存策略">
+      {[false,true].map(value => <button key={String(value)} className={value === full ? 'active' : ''}
+        aria-pressed={value === full} onClick={() => {setContinuous(value); setFull(value)}}>
+        {value === full && <Check size={15}/>}{value ? '持续缓存至片尾' : '按需缓存'}</button>)}
+      <button onClick={() => void clearVideoCache().then(() => setStatus('缓存已清除'), () => setStatus('清除失败，请稍后重试'))}>清除视频缓存</button>
+    </div>
+    <div className="row">
+      {['video','image'].map(source => <button key={source} className="text-btn"
+        onClick={() => void request('openFolder',{source}).catch(err => setStatus(err.message))}>
+        {source === 'video' ? '打开视频下载目录' : '打开图片保存目录'}</button>)}
+    </div>
+    <p role="status">{status || '仅适用于 DASH 线路。保留最近 3 条视频的分段，清理缓存不会删除下载文件。'}</p>
+  </section>
 }

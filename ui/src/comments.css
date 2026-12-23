@@ -23,7 +23,11 @@
 .comment-actions button { color: var(--sub); font-size: 13px; gap: 4px; padding: 3px 0; }
 .comment-actions .reaction-icon { width: 16px; height: 16px; }
 .comment-actions .comment-like[aria-pressed=true] { color: var(--accent); }
-.comment-actions .report-btn { margin-left: auto; color: var(--muted); }
+.comment-more { margin-left: auto; position: relative; }
+.comment-more > button { width: 30px; color: var(--muted); }
+.comment-more .popup { position: absolute; right: 0; width: 142px; }
+.comment-more .popup[data-side=up] { bottom: 100%; }
+.comment-more .popup button { padding-left: 11px; gap: 10px; }
 .inline-emote { height: 1.65em; max-width: 4em; vertical-align: middle; object-fit: contain; }
 .comment-item .ex-photos { max-width: 326px; margin-block: 9px; gap: 5px; }
 .comment-item .ex-photos[data-size="1"] { max-width: 195px; }

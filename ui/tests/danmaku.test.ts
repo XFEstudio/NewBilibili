@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { firstAfter, Lanes, segmentsAt } from '../src/danmakuTiming'
+import { Admission, firstAfter, Lanes, segmentsAt } from '../src/danmakuTiming'
 
 describe('danmaku timing', () => {
   test('preloads adjacent six-minute sections and preserves tails on seeks', () => {
@@ -73,4 +73,17 @@ describe('danmaku timing', () => {
     const unlimited = new Lanes(900, 60, 1, 0)
     for (let i = 0; i < 8; i++) expect(unlimited.place(1, 0, 100, 25)).toBeDefined()
   })
+})
+
+test('admission is continuous on a wide player even when thousands arrive in a burst', () => {
+  const gate = new Admission(250, 16000)
+  let previous = 0, largestGap = 0
+  for (let ms=0; ms<45000; ms+=5) {
+    if (!gate.ready(ms)) continue
+    gate.take()
+    largestGap = Math.max(largestGap, ms - previous)
+    previous = ms
+  }
+  expect(largestGap).toBeLessThan(100)
+  expect(previous).toBeGreaterThan(44900)
 })

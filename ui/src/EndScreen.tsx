@@ -1,5 +1,6 @@
 import {useLayoutEffect, useRef, useState} from 'react'
 import {ChevronLeft, ChevronRight, RotateCcw, SkipForward} from 'lucide-react'
+import {Preview} from './HoverPreview'
 import {useSession} from './context'
 import type {Video} from './types'
 import {duration, playbackUrl, thumbnail} from './utils'
@@ -45,6 +46,7 @@ export function EndScreen({items, replay, next}: {items: Video[]; replay: () => 
     }}>
       {videos.map(v => <button key={v.bvid} title={v.title + ' · ' + v.author} onClick={() => open(playbackUrl(v))}>
         <img src={thumbnail(v.cover)} alt=""/>
+        <Preview video={v}/>
         <time>{duration(v.duration)}</time>
         <span className="truncate">{v.title}</span>
       </button>)}

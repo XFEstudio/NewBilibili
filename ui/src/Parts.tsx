@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ListVideo, LoaderCircle, X } from 'lucide-react'
+import { Preview } from './HoverPreview'
 import { request } from './bridge'
 import { useSession } from './context'
 import { duration, videoUrl } from './utils'
@@ -33,7 +34,7 @@ export function Parts({video}: {video: Video}) {
           setShow(false)
           open(p.epId ? 'https://www.bilibili.com/bangumi/play/ep' + p.epId : videoUrl(p.bvid) + '?p=' + p.part)
         }}>
-          P{p.part}<span className="truncate">{p.title}</span><time>{duration(p.duration)}</time>
+          P{p.part}<span className="truncate">{p.title}</span><time>{duration(p.duration)}</time><Preview video={p} floating/>
         </button>))}
     </dialog>}
   </>
