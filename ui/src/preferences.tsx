@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from 'react'
 import { AppWindow, Check, PanelsTopLeft, RotateCcw, UsersRound, X } from 'lucide-react'
 import { DesktopOptions, LevelingOption } from './DesktopOptions'
-import { request } from './bridge'
+import { phone, request } from './bridge'
 import { continuous, setContinuous, clearVideoCache } from './mediaCache'
 import { DEFAULT_RATIO } from './feed'
 import type { Prefs } from './utils'
@@ -37,7 +37,7 @@ export function Settings({prefs, save, separate = false, setSeparate}: Props & W
           </button>)}
       </div>
     </section>
-    <section>
+    {!phone && <section>
       <h2>播放窗口</h2>
       <p>独立窗口模式下，主窗口保留列表和 UP 主空间，视频、番剧和直播共用一个播放窗口。</p>
       <div className="presets window-mode" role="group" aria-label="播放窗口">
@@ -46,10 +46,10 @@ export function Settings({prefs, save, separate = false, setSeparate}: Props & W
         <button aria-pressed={separate} className={separate ? 'active' : ''} onClick={() => setSeparate?.(true)}>
           <PanelsTopLeft size={17}/>独立窗口</button>
       </div>
-    </section>
+    </section>}
     <BufferSettings/>
-    <LevelingOption/>
-    <DesktopOptions/>
+    {!phone && <LevelingOption/>}
+    {!phone && <DesktopOptions/>}
     <section>
       <h2>屏蔽关键词</h2>
       <p>首页会自动过滤标记为广告、推广的卡片。你还可以按视频标题和 UP 主昵称过滤内容。</p>
@@ -79,7 +79,7 @@ export function Settings({prefs, save, separate = false, setSeparate}: Props & W
       <h2>已隐藏 {prefs.hiddenIds.length} 个视频</h2>
       <button className="text-btn" disabled={!prefs.hiddenIds.length} onClick={() => save({hiddenIds: []})}>全部恢复</button>
     </section>
-    <p>NewBilibili 0.6.0 · 非官方桌面客户端</p>
+    <p>NewBilibili {phone ? 'Android 0.1.0 · 非官方客户端' : '0.6.0 · 非官方桌面客户端'}</p>
   </div>
 }
 
@@ -95,11 +95,11 @@ function BufferSettings() {
         {value === full && <Check size={15}/>}{value ? '持续缓存至片尾' : '按需缓存'}</button>)}
       <button onClick={() => void clearVideoCache().then(() => setStatus('缓存已清除'), () => setStatus('清除失败，请稍后重试'))}>清除视频缓存</button>
     </div>
-    <div className="row">
+    {phone ? <p>下载的视频和保存的图片可在系统相册的 NewBilibili 相簿中查看。</p> : <div className="row">
       {['video','image'].map(source => <button key={source} className="text-btn"
         onClick={() => void request('openFolder',{source}).catch(err => setStatus(err.message))}>
         {source === 'video' ? '打开视频下载目录' : '打开图片保存目录'}</button>)}
-    </div>
+    </div>}
     <p role="status">{status || '仅适用于 DASH 线路。保留最近 3 条视频的分段，清理缓存不会删除下载文件。'}</p>
   </section>
 }

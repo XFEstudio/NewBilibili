@@ -1,0 +1,135 @@
+/* Shared content views keep their desktop styling outside the Android shell. */
+:root:has(.phone) {
+  font-family: Roboto, "Noto Sans CJK SC", sans-serif;
+  --round: 8px; --inset: 10px; --primary: #fa5988;
+  -webkit-tap-highlight-color: transparent;
+}
+:root:not([data-theme=dark]):has(.phone) {
+  --ink:#18191c; --sub:#61666d; --muted:#82868c; --accent:#f34f81;
+  --input:#f2f3f5; --line:#eeeef0; --soft:#fff1f5; --rail:#f6f7f8;
+}
+.phone,.phone * { scrollbar-width: none; }
+.phone { height:100dvh; width:100%; display:flex; flex-direction:column; overflow:hidden; }
+.phone ::-webkit-scrollbar { display:none; width:0; height:0 }
+.phone button:active { opacity:.66; }
+.phone main { padding:0 10px 12px; min-height:0; scrollbar-gutter:auto; overscroll-behavior-y:contain; container-type:normal }
+.phone:where([data-page=home],[data-page=popular],[data-page=rank],[data-page=mine]) main { background:var(--input) }
+.phone .page-head { margin:10px 2px; gap:4px; }
+.phone .page-head h1 { font-size:15px }
+.phone .page-head .row { gap:5px }
+.phone .page-head .secondary { font-size:12px; padding:0 10px; height:30px }
+.phone .home-head,.phone .settings>h1 { display:none }
+.m-head,.m-bar,.m-tabs,.m-nav,.m-overlay,.m-user,.m-shortcuts { display:flex; align-items:center; }
+.m-top,.m-nav,.m-bar { flex:none; background:var(--bg); }
+.m-top,.m-bar { border-bottom:1px solid var(--line) }
+.m-head { padding:4px 10px; gap:9px; height:54px; }
+.m-head>button:not(.m-key),.m-bar button { height:42px; min-width:32px; color:var(--sub) }
+.m-head .avatar { width:35px; height:35px; font-size:12px; color:var(--accent); background:var(--soft) }
+.m-key { min-width:0; flex:1; display:flex; align-items:center; height:34px; justify-content:flex-start; gap:6px;
+  font-size:13px; padding:0 12px; background:var(--input); color:var(--muted); border-radius:20px }
+.m-key input { min-width:0; flex:1; height:100%; font-size:15px; color:var(--ink); outline:none }
+.m-tabs { height:41px; padding:0 6px; justify-content:space-around; gap:4px }
+.m-tabs button { position:relative; height:100%; font-size:15px; padding:0 8px; color:var(--sub);gap:4px }
+.m-tabs button[aria-pressed=true] { color:var(--accent); font-size:17px; font-weight:600 }
+.m-tabs button[aria-pressed=true]::after { content:""; position:absolute; bottom:0; width:26px; height:3px; border-radius:2px; background:var(--primary) }
+.m-nav { height:56px; border-top:1px solid var(--line); }
+.m-nav button { color:var(--sub); font-size:11px; flex:1; flex-direction:column; gap:2px; height:100% }
+.m-nav button[aria-pressed=true] { color:var(--accent) }
+.m-nav button[aria-pressed=true] svg { fill:var(--soft) }
+.m-nav span { display:grid; place-items:center; background:var(--primary); width:45px; height:30px; color:white; border-radius:10px }
+.m-bar { position:relative; height:48px; justify-content:center; padding-inline:48px; font-size:16px }
+.m-bar .m-term { display:block; position:static; width:100%; text-align:left; font-size:14px; background:var(--input); border-radius:17px; padding:0 14px; height:34px }
+.m-bar button { position:absolute; width:44px; left:2px }
+.m-bar button:last-child { right:2px; left:auto }
+.m-retry,.m-pull { color:var(--accent); font-size:12px; display:grid; place-content:center; overflow:hidden }
+.m-retry { min-height:32px }
+.phone .up { right:14px; bottom:72px }
+.phone .toast { bottom:80px; z-index:150; width:max-content; max-width:90vw; text-align:center; padding:10px 16px; font-size:13px; pointer-events:none }
+.phone .cards { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 8px; padding-top:8px }
+.phone .video-card { background:var(--bg); border-radius:9px; box-shadow:0 1px 3px #1b1b2209 }
+.phone .video-card .watch { border-radius:9px 9px 0 0 }
+.phone .watch .cover { transform:none }
+.phone .stats { padding:19px 6px 5px; gap:6px; font-size:10px; line-height:12px; white-space:nowrap; overflow:hidden }
+.phone .stats .plays { padding:0; margin:0; background:none }
+.phone .stats svg,.phone .stats .danmaku svg { width:13px; height:13px }
+.phone .stats span { gap:2px }
+.phone .stats time { overflow:hidden; text-overflow:ellipsis }
+.phone .follow-label,.phone .rank,.phone .card-parts { top:5px; left:5px; font-size:10px; padding:3px 5px }
+.phone .card-body { padding:6px 7px 2px }
+.phone .video-title { height:39px; line-height:19px; font-size:14px; font-weight:400; }
+.phone .video-title span { line-height:19px }
+.phone .card-bottom { gap:3px; margin:0; font-size:11px; height:30px }
+.phone .card-bottom .more { margin-left:auto; min-width:26px; height:30px }
+.phone .author { flex-shrink:1; gap:4px; overflow:hidden }
+.phone .author .avatar { height:15px; width:15px }
+.phone .author .up-badge { font-size:9px; padding:0 2px }
+.phone .published,.phone .later { display:none }
+.phone .card-menu { z-index:31; max-height:80vh; overflow:auto }
+.phone .blank { padding:14vh 12px; text-align:center }
+.phone .folders { flex-wrap:nowrap; overflow-x:auto; margin:10px 0; padding-bottom:3px }
+.phone .folders button { flex:none; font-size:13px; padding-inline:10px }
+.phone .settings { margin:0 auto 20px }
+.phone .settings section { padding:14px; margin:10px 0 }
+.phone .settings .row,.phone .presets { flex-wrap:wrap; gap:6px }
+.phone .settings .ratio { flex-basis:100%; min-width:0 }
+.phone .settings input { min-width:0 }
+.phone .presets button { padding-inline:10px; font-size:13px }
+.phone .m-list { margin:10px 0; padding:0 14px; background:var(--bg); border-radius:12px }
+.m-list>button { width:100%; justify-content:flex-start; gap:14px; min-height:51px; font-size:15px; overflow:hidden }
+.m-list>button+button { border-top:1px solid var(--line) }
+.m-list>button svg:first-child { width:21px; color:var(--accent) }
+.m-list>button svg:last-child,.m-list small { margin-left:auto; color:var(--muted) }
+.m-local { position:sticky; top:0; width:100%; max-height:65vh; background:black; z-index:1 }
+.m-mine .m-head { justify-content:flex-end }
+.m-user { width:100%; gap:12px; text-align:left; padding:5px 6px 24px; color:var(--muted) }
+.m-user .avatar { width:65px; height:65px; font-size:24px }
+.m-user span:nth-child(2) { flex:1; overflow:hidden; text-overflow:ellipsis }
+.m-user b { font-size:20px; color:var(--accent) }
+.m-user small { display:block; margin-top:5px; font-size:12px }
+.m-shortcuts { background:var(--bg); border-radius:12px; padding:16px 0 }
+.m-shortcuts button,.m-categories button { flex-direction:column; flex:1; font-size:13px }
+.m-shortcuts svg { color:var(--primary) }
+.m-categories { display:grid; grid-template-columns:repeat(4,1fr); gap:24px 8px; padding:24px 0 }
+.m-categories span { width:46px; height:46px; border-radius:15px; display:grid; place-content:center }
+.m-find { padding:0 5px }
+.m-find .m-head { padding-inline:0; margin-left:-8px; position:sticky; top:0; background:var(--bg); z-index:3 }
+.m-find .m-head button[type=submit] { color:var(--accent); font-size:15px; min-width:38px }
+.m-find h2 { margin:17px 0 11px; display:flex; align-items:center; gap:6px; font-size:16px }
+.m-find h2 button { color:var(--muted); font-size:13px; margin-left:auto; font-weight:400; min-height:32px }
+.m-chips { display:flex; gap:9px; flex-wrap:wrap; }
+.m-chips button { padding:7px 13px; background:var(--input); border-radius:16px; font-size:13px; max-width:100%; display:block; overflow:hidden; text-overflow:ellipsis }
+.m-chips button:first-child { color:var(--accent); background:var(--soft) }
+.m-trends button { height:45px; width:100%; gap:12px; justify-content:flex-start; font-size:15px; }
+.m-trends b { color:var(--muted); font-size:16px; width:20px; font-style:italic; text-align:center }
+.m-trends button:nth-child(-n+3) b { color:#ff644e }
+.m-trends em { font-size:10px; color:white; padding:1px 4px; border-radius:4px; font-style:normal; background:#ff704e }
+.phone .ex-posters { grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px 8px }
+.phone .ex-profile { flex-wrap:wrap; padding:14px; gap:10px; align-items:flex-start }
+.phone .ex-profile>div { min-width:0 }
+.phone .ex-profile h1 { font-size:18px }
+.phone .ex-profile p { overflow-wrap:anywhere }
+.phone .ex-room-info,.phone .ex-identity { flex-wrap:wrap }
+.phone .ex-broadcast { max-height:54vh; width:100% }
+.phone .ex-post { padding:12px; gap:9px }
+.phone .ex-post .avatar { width:30px; height:30px }
+.phone .comment-thread { padding-block:14px }
+.phone .reaction-dialog,.phone dialog { max-width:94vw; max-height:91dvh; overflow:auto }
+.phone dialog p { overflow-wrap:anywhere }
+@media (max-width:355px) {
+  .phone .stats .danmaku { display:none }
+  .phone .m-head { gap:4px }
+  .phone .m-tabs button { padding:0 4px }
+}
+@media (min-width:640px) {
+  .phone .cards { grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .phone .ex-posters { grid-template-columns:repeat(5,minmax(0,1fr)) }
+}
+@media (min-width:970px) {
+  .phone .cards { grid-template-columns:repeat(4,minmax(0,1fr)) }
+}
+.phone .m-body:has(.results-switch)>.page-head { display:none }
+.phone .results-switch { border-bottom:1px solid var(--line); justify-content:flex-start; gap:22px; margin-bottom:6px }
+.m-file { position:sticky; top:0; background:black; z-index:1 }
+.phone :is(.ex-broadcast,.m-file).expanded { position:fixed; inset:0; z-index:99; height:100dvh; max-height:none; width:100%; background:black }
+.phone .m-file-zoom { position:absolute; width:auto; height:32px; min-height:32px; right:9px; top:9px; border-radius:16px; color:white; padding:7px 11px; font-size:12px; background:#0008; z-index:5 }
+.phone .m-file.expanded .m-local { max-height:none; height:100%; object-fit:contain }

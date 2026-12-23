@@ -1,0 +1,114 @@
+.phone:is([data-page=watch],[data-page=story]) main { padding:0; overflow:hidden }
+.phone:is([data-page=watch],[data-page=story]) .m-body,.m-watch { height:100%; position:relative }
+.m-watch { display:flex; flex-direction:column; min-height:0 }
+.m-stage { flex:none; display:flex; height:calc(min(56.25vw,52dvh) + 44px); position:relative; background:var(--bg) }
+.m-stage video,.m-stage .dm-layer,.m-watch.story .video-failure { touch-action:none }
+.m-stage .cinema>.dm-bar { height:44px; padding:6px 10px; border-bottom:1px solid var(--line) }
+.m-stage .cinema>.dm-bar .dm-options { left:8px; width:min(330px,96vw); max-height:calc(100svh - 110px); top:calc(100% - 4px); bottom:auto }
+.m-stage .cinema>.dm-bar .dm-login { font-size:12px }
+.m-stage .deck .dm-input .dm-login { justify-content:center }
+.m-watch.story .m-stage .deck .dm-login { font-size:0 }
+.m-watch.story .m-stage .deck .dm-login::after { content:"登录"; font-size:12px }
+.m-watch.story .m-stage .deck .dm-input input::placeholder { color:#fffc }
+.m-watch.story:not(.wide) .m-stage .deck .dm-input:not(:focus-within) .dm-type { display:none }
+.m-watch.story:not(.wide) .m-stage .deck .dm-input:not(:focus-within) .dm-send { display:none }
+.m-watch.story:not(.wide) .m-stage .deck .dm-input:has(.dm-login) .dm-login::after { content:"登录发弹幕" }
+.m-watch.story:not(.wide) .m-stage .deck .dm-input:focus-within { width:calc(100vw - 30px); left:-80px; right:auto }
+.m-watch.story:has(.m-scrim) .m-stage { height:31%; transition:height .18s }
+.m-watch.story:has(.m-scrim) :is(.m-stack,.m-caption,.deck,.m-overlay) { display:none }
+.m-watch.story:has(.m-scrim) { background:#000 }
+.m-watch .m-scrim { background:transparent }
+.m-watch.wide .m-overlay { background:linear-gradient(#000d,#0005,transparent); text-shadow:0 1px 3px #000 }
+.m-watch:is(.wide,.story) .m-stage:has(.cinema:not(.idle)) .dm-layer { top:42px }
+.m-watch:not(.story,.wide) .m-stage:has(.cinema:not(.idle)) .dm-layer { top:31px }
+.m-stage:has(.end-screen) .m-overlay { display:none }
+.m-watch.story.fit:not(.wide) .screen video { object-fit:cover }
+.m-overlay .m-zoom { margin-left:auto; text-shadow:0 1px 3px #000; padding-right:5px }
+.m-story-user { display:flex; align-items:center; gap:8px; margin-bottom:10px }
+.m-story-user .avatar { height:32px; width:32px; font-size:15px; border:1px solid white }
+.m-caption .m-story-user button { display:flex; max-width:65%; min-width:0; gap:6px; font-size:15px; line-height:1.3 }
+.m-caption .m-story-user .row button { min-width:58px; height:28px; font-size:12px; padding-inline:6px; border-radius:7px; text-shadow:none; margin:0 }
+.m-caption .m-story-user .row { gap:4px }
+.m-caption .m-story-user .row svg { display:none }
+.m-caption .m-story-user .row .text-btn { color:white }
+.m-caption .m-story-user .row .secondary { background:#3339; color:white }
+.m-caption .m-story-user+button { font-size:14px; font-weight:400; text-align:left; white-space:normal; overflow:hidden;
+  display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; line-height:1.5 }
+.m-stage .cinema:not(.mini,:fullscreen) .deck {
+  height:65px; padding:25px 9px 0; gap:3px; justify-content:space-between;
+}
+.m-stage .cinema:not(.mini,:fullscreen) .seekbar { inset:auto 11px 33px }
+.m-stage .deck time,.m-stage .deck time span { display:inline; font:11px Roboto,sans-serif; font-variant-numeric:tabular-nums }
+.m-stage .deck time { margin-right:auto }
+.m-stage .deck .volume-number,.m-stage .deck .loop { display:none }
+.m-stage .deck>button,.m-stage .sound button,.m-stage .player-options>button { height:35px; min-width:31px; font-size:12px; padding-inline:3px }
+.m-stage .cinema:not(.mini,:fullscreen) .cache-meter { bottom:59px; font-size:10px; right:9px }
+.m-stage .cinema.idle .deck:not(:has(:focus-visible,.dm-options,.dm-feedback,.dm-input:focus-within)) { opacity:0; pointer-events:none }
+.m-overlay { position:absolute; inset:0 0 auto; height:49px; background:linear-gradient(#0007,transparent);
+  color:white; padding:0 11px 6px 4px; gap:4px; pointer-events:none; transition:opacity .2s }
+.m-overlay button { pointer-events:auto; height:40px; min-width:37px; font-size:13px }
+.m-overlay button:nth-child(2) { margin-left:auto; gap:3px }
+.m-stage:has(.idle) .m-overlay,.m-stage:has(.player-menu,.dm-options) .m-overlay { opacity:0;visibility:hidden }
+.m-stage .video-failure { font-size:13px; padding:12px 8px 25px; overflow:auto }
+.m-stage .video-failure .row { flex-wrap:wrap; justify-content:center; gap:5px }
+.m-stage .video-failure .row button { padding-inline:9px; min-height:36px; border-radius:14px }
+.m-stage .video-failure .row button:not(.primary) { background:#ffffff21 }
+.m-switch { flex:none; border-bottom:1px solid var(--line); height:42px; justify-content:flex-start; gap:24px; padding-left:13px }
+.m-switch button,.m-switch button[aria-pressed=true] { font-size:14px }
+.m-details { overflow-y:auto; padding:0 13px 22px; flex:1; min-height:0; overflow-wrap:anywhere }
+.m-details .creator-panel { margin:13px 0; padding:0; background:none }
+.m-details .creator-stats { margin-top:8px }
+.m-details .creator-stats b { font-size:12px }
+.m-details .watch-author .avatar { width:39px; height:39px }
+.m-desc summary { display:flex; align-items:center; gap:7px; justify-content:space-between; font-size:16px; line-height:1.5; font-weight:500 }
+.m-desc[open] svg { transform:rotate(180deg) }
+.m-desc p { font-size:14px; line-height:1.65; white-space:pre-wrap; padding:8px 0; color:var(--sub); user-select:text }
+.m-details small { color:var(--muted); font-weight:400 }
+.m-watch .watch-stats { margin:7px 0 }
+.m-watch .reactions { grid-template-columns:repeat(4,1fr); gap:9px; padding:8px 0 }
+.m-watch .reactions>button,.m-stack>button { flex-direction:column; height:49px; gap:4px; font-size:12px }
+.m-watch .reactions>button>svg,.m-stack>button>svg { width:23px; height:23px }
+.m-watch .watch-tools button { height:34px; gap:4px }
+.m-watch .related h2,.m-watch .chapters h2,.m-watch .watch-comments h2 { font-size:16px; margin:15px 0 12px }
+.m-watch .related small { text-align:left }
+.m-watch .watch-comments { margin-top:0; padding-top:1px }
+.m-watch .watch-comments .comment-actions { flex-wrap:wrap; gap:12px }
+.m-watch .comment-item { min-width:0 }
+.m-watch .comment-item p { overflow-wrap:anywhere }
+.m-watch :is(input,textarea) { min-width:0 }
+.m-watch:is(.wide,.story) .m-stage { height:100%; width:100%; background:#000 }
+.m-watch.wide>:not(.m-stage) { display:none }
+.m-watch:is(.wide,.story) .deck .dm-options { width:min(330px,92vw); max-height:calc(100dvh - 86px); }
+.m-watch.story:not(.wide) .deck .dm-options { left:-40px }
+.m-watch.story:not(.wide) .deck .sound,.m-watch.story:not(.wide) .deck time { display:none }
+.m-watch.story .m-caption { color:white; position:absolute; left:15px; bottom:65px; right:74px; text-shadow:0 1px 6px #000 }
+.m-caption button { display:block; max-width:100%; font-size:16px; text-shadow:inherit; font-weight:600 }
+
+.m-watch.story:has(.dm-input:focus-within) :is(.m-caption,.m-stack) { display:none }
+.m-stack { position:absolute; bottom:73px; right:8px; width:53px; color:white; text-align:center }
+.m-stack .reactions { display:flex; flex-direction:column; color:white; gap:15px; padding:0 0 15px; border:0 }
+.m-stack .reactions>button,.m-stack>button { width:100%; text-shadow:0 1px 5px #000; height:51px; filter:drop-shadow(0 1px 4px #0004) }
+.m-stack .reactions>button>svg,.m-stack>button>svg { width:30px; height:30px }
+.m-stack .reactions>button:hover { background:none; color:inherit }
+.m-stack .reactions>button.on { color:#ff638f }
+.m-stack .watch-tools { display:none }
+.m-watch.story:has(.player-menu,.deck .dm-options,.video-failure) :is(.m-stack,.m-caption) { visibility:hidden }
+.m-watch.story .screen:after { content:""; pointer-events:none; position:absolute; inset:auto 0 0; height:29%; background:linear-gradient(transparent,#0009); }
+.m-scrim { position:absolute; inset:0; z-index:9; display:flex; align-items:end; background:#0005 }
+.m-sheet { width:100%; height:70%; border-radius:17px 17px 0 0; overflow:auto; padding:0 14px 16px; background:var(--bg) }
+.m-sheet>button { float:right; width:35px; height:44px; position:sticky; top:0; background:var(--bg); border-radius:10px; z-index:2 }
+.m-watch .m-stage .screen:has(.dm-options,.dm-input:focus-within) .deck { opacity:1; pointer-events:auto }
+@media(max-width:355px) {
+  .m-stage .deck time span,.m-stage .deck .sound { display:none }
+  .m-stage .deck>button,.m-stage .player-options>button { padding:0; min-width:26px }
+}
+@media(max-height:530px) {
+  .m-stack .reactions { gap:3px; padding-bottom:0 }
+}
+@media(orientation:landscape) and (min-width:600px) {
+  .m-watch:not(.story,.wide) { display:grid; grid-template-columns:60% 40%; grid-template-rows:42px minmax(0,1fr) }
+  .m-watch:not(.story,.wide) .m-stage { grid-row:1/3; height:100% }
+  .m-details { min-width:0 }
+  .m-details .watch-tools span { display:none }
+  .m-details .creator-stats { flex-wrap:wrap }
+}

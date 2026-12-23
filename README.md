@@ -1,8 +1,24 @@
 # NewBilibili
 
-Windows 桌面端的非官方哔哩哔哩客户端。首页优先展示已关注 UP 主的投稿，默认占比 **75%**。
+适用于 Windows 和 Android 的非官方哔哩哔哩客户端。首页优先展示已关注 UP 主的投稿，默认占比 **75%**。
 
-## 开始使用
+## Android 手机端
+
+[下载 Android 0.1.0 测试版](https://github.com/XFEstudio/NewBilibili/releases/tag/android-v0.1.0)。安装 `NewBilibili-Android-0.1.0.apk`，支持 Android 10 及以上的 ARM64 和 x86_64 设备。建议将 Android System WebView 更新至近期版本。
+
+- 首页可下拉刷新、连续翻页，顶部切换直播、推荐、热门、追番和排行。点搜索框看「大家都在搜」和热搜榜，支持搜索视频、UP 主，或直接输入 BV 号、视频链接。分区提供 16 个主题的快捷搜索。
+- 点底部「竖屏」进入连续播放，或在播放页点右上角「竖屏」继续看当前视频。上下滑换片，左右滑调整进度，长按临时加速。可切换完整画面与铺满屏幕。全屏按钮进入横屏，系统返回键先退出全屏或关闭评论。
+- 播放页有弹幕、倍速、清晰度、选集、评论、关注、点赞、投币、收藏、分享等功能。视频下载使用接口提供的 MP4，保存至 `Movies/NewBilibili`，可在「我的 → 离线缓存」播放。原图保存至 `Pictures/NewBilibili`。请仅下载有权保存的内容。
+- 在「我的」中切换主题、管理账号、查看历史、收藏和稍后再看。「设置」可调整关注占比。扫码登录需要另一台已登录哔哩哔哩的设备。登录与偏好保存在本机，不与桌面端共用。
+- 本版侧重观看和互动。投稿、开播、私信发送、会员购、支付、短信登录和受保护的播放环境暂未支持。搜索与播放受平台限流、地区、账号和接口返回的档位限制。
+
+### 构建 APK
+
+Windows 上准备 PowerShell 7.2+、.NET 11 SDK 和 Android 工作负载、JDK 21、Android SDK 37、Build Tools 36.0.0，以及与桌面端相同的 Node.js 环境。设置 `JAVA_HOME`、`ANDROID_HOME`，在仓库根目录执行 `./build-android.ps1`。APK 输出至 `artifacts/`。Android 项目单独构建，桌面版构建无需安装 Android 工作负载。
+
+首次构建会在 `%LOCALAPPDATA%\NewBilibili\AndroidSigning` 创建本地密钥及 Windows 用户加密的口令。请妥善备份签名密钥与口令，勿提交到仓库。覆盖安装需要沿用原签名。不同电脑生成的密钥不能互相替代。
+
+## Windows 开始使用
 
 从 [GitHub Releases](https://github.com/XFEstudio/NewBilibili/releases/latest) 下载 `NewBilibili-win-x64.zip`，完整解压后，双击 `NewBilibili.exe`。请保留旁边的 `wwwroot` 目录。适用于 Windows x64，需要 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。标准包内含 .NET 运行时。应用未做代码签名。
 

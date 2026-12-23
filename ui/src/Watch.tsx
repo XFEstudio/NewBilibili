@@ -1,9 +1,10 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { Check, Clock3, Copy, Folder, ChevronDown, LoaderCircle, Play, X } from 'lucide-react'
+import { ChevronLeft, MessageCircle, Share2, Smartphone, Check, Clock3, Copy, Folder, ChevronDown, LoaderCircle, Play, X } from 'lucide-react'
 import { DanmakuIcon } from './DanmakuIcon'
 import { DownloadButton } from './Download'
 import { Preview } from './HoverPreview'
-import { request } from './bridge'
+import { onBack } from './phoneNav'
+import { phone, request } from './bridge'
 import { CreatorPanel } from './Creator'
 import { ReportButton } from './Report'
 import { ReactionIcon } from './ReactionIcons'
@@ -22,6 +23,8 @@ type Details = {video: Video; aid: number; parts: Part[]; description: string; e
 
 function Reactions({details, part}: {details: Details; part: Part}) {
   const {aid, bvid, epId} = part
+  const link = epId ? 'https://www.bilibili.com/bangumi/play/ep' + epId :
+    videoUrl(bvid) + (part.part > 1 ? '?p=' + part.part : '')
   const {profile, login, notify, later, setLater} = useSession()
   const [liked, setLiked] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -98,12 +101,13 @@ function Reactions({details, part}: {details: Details; part: Part}) {
       <ReactionIcon kind="coin"/>{coins ? formatCount(coins) : '投币'}</button>
     <button aria-label="收藏" className={saved ? 'on' : ''} aria-pressed={saved} disabled={busy} title="收藏" aria-keyshortcuts="E" onClick={() => prepare('favorite')}>
       <ReactionIcon kind="star"/>{favorites ? formatCount(favorites) : saved ? '已收藏' : '收藏'}</button>
+    {phone && <button aria-label="分享" onClick={()=>void request('share',{query:link}).catch(e=>notify(e.message))}>
+      <Share2/>分享</button>}
     <div className="watch-tools">
       <DownloadButton part={part} title={details.video.title}/>
       {bvid && !epId && <button title="稍后再看" onClick={() => void setLater(bvid, !later.has(bvid))}>
         {later.has(bvid) ? <Check/> : <Clock3/>}<span>稍后再看</span></button>}
-      <button title="复制链接" onClick={() => void navigator.clipboard.writeText(epId ? 'https://www.bilibili.com/bangumi/play/ep' + epId :
-        videoUrl(bvid) + (part.part > 1 ? '?p=' + part.part : '')).then(
+      <button title="复制链接" onClick={() => void navigator.clipboard.writeText(link).then(
           () => notify('链接已复制'), () => notify('无法访问剪贴板'))}><Copy/><span>复制</span></button>
       <ReportButton target={{source:'video', aid, label:details.video.title}}/>
     </div>
@@ -151,7 +155,27 @@ function Related({items}: {items: Video[]}) {
   </section>
 }
 
-export function Watch({query}: {query: string}) {
+type MobilePlayer = {back:()=>void;story?:()=>void;move?:(step:number)=>void}
+export function Watch({query,mobile}: {query: string;mobile?:MobilePlayer}) {
+  const story=!!mobile?.move
+  const [wide,setWide]=useState(false)
+  const [fill,zoom]=useState(false)
+  const [comments,showComments]=useState(false)
+  const scroll=useRef<HTMLDivElement>(null)
+  useEffect(()=>{if(story) showComments(false)},[story])
+  useEffect(()=>{
+    if(!mobile) return
+    const source=wide?'wide':story?'story':'normal'
+    void request('display',{source}).catch(()=>{})
+  },[wide,story,!!mobile])
+  useEffect(()=>{
+    if(!mobile) return
+    return onBack(()=>{
+      if(comments && story){showComments(false);return true}
+      if(wide){setWide(false);return true}
+      return false
+    })
+  },[wide,story,comments,!!mobile])
   const {open, profile} = useSession()
   const [details, setDetails] = useState<Details>()
   const [autoNext, setAutoNext] = useState(() => localStorage.getItem('autoNext') === 'true')
@@ -177,7 +201,7 @@ export function Watch({query}: {query: string}) {
     }).catch(e => { if (!canceled) setError(e.message) })
     return () => { canceled = true }
   }, [query, retry, profile])
-  if (error) return <Blank message={error} retry={() => setRetry(n => n + 1)}/>
+  if (error) return <Blank message={error} retry={() => setRetry(n => n + 1)}>{mobile && <button className="text-btn" onClick={mobile.move?()=>mobile.move!(1):mobile.back}>{story?"下一条":"返回"}</button>}</Blank>
   if (!details) return <div className="blank"><LoaderCircle className="spin"/></div>
   const {video: v, parts, epId} = details
   const target = watchTarget(query)
@@ -186,6 +210,61 @@ export function Watch({query}: {query: string}) {
   function play(p: Part) {
     open(p.epId ? 'https://www.bilibili.com/bangumi/play/ep' + p.epId : videoUrl(p.bvid) + '?p=' + p.part)
   }
+  const chapters = parts.length > 1 && <section className="chapters">
+        <h2>选集 <small>{parts.indexOf(part) + 1} / {parts.length}</small>
+          <label><input type="checkbox" checked={autoNext} onChange={e => {
+            localStorage.setItem('autoNext', String(e.target.checked))
+            setAutoNext(e.target.checked)
+          }}/>自动连播</label>
+        </h2>
+        <div>{parts.map(item => <button className={item === part ? 'selected' : ''} key={item.cid} onClick={() => play(item)}>
+          <span className="truncate">{epId ? '' : 'P' + item.part + '  '}{item.title}</span>
+          <time>{duration(item.duration)}</time><Preview video={item} floating/></button>)}</div>
+      </section>
+  if(mobile) return <div className={'m-watch'+(story?' story':'')+(wide?' wide':'')+(fill?' fit':'')}>
+    <div className="m-stage">
+      <Player autoNext={!story && autoNext} part={part} related={related} title={v.title} poster={v.cover} start={target.start}
+        next={next && (()=>play(next))} mobile={{wide,flip:()=>setWide(!wide),move:mobile.move}}/>
+      <div className="m-overlay">
+        <button aria-label="返回" onClick={mobile.back}><ChevronLeft size={27}/></button>
+        {wide && <span className="truncate">{v.title}</span>}
+        {!wide && story && <button className="m-zoom" onClick={()=>zoom(!fill)}>{fill?'完整画面':'铺满屏幕'}</button>}
+        {!wide && mobile.story && <button onClick={mobile.story}><Smartphone size={15}/>竖屏</button>}
+      </div>
+    </div>
+    {story ? <>
+      <div className="m-caption">
+        {!!v.mid && <CreatorPanel video={v} story/>}
+        <button onClick={()=>open(query)}>{v.title}</button>
+      </div>
+      <div className="m-stack">
+        <Reactions details={details} part={part}/>
+        <button onClick={()=>showComments(true)} aria-label="评论"><MessageCircle fill="white"/>{formatCount(details.replies)}</button>
+      </div>
+      {comments && <div className="m-scrim" onClick={e=>{if(e.target===e.currentTarget)showComments(false)}}>
+        <section className="m-sheet"><button aria-label="关闭评论" onClick={()=>showComments(false)}><X size={20}/></button>
+          <Comments aid={part.aid} total={details.replies}/></section></div>}
+    </> : <>
+      <div className="m-tabs m-switch">{['简介','评论 '+formatCount(details.replies)].map((tab,i)=>
+        <button key={tab} aria-pressed={comments===!!i} onClick={()=>{showComments(!!i);scroll.current?.scrollTo(0,0)}}>{tab}</button>)}</div>
+      <div className="m-details" ref={scroll}>
+        <div hidden={comments}>
+          {v.mid>0 && <CreatorPanel video={v}/>}
+          <details className="m-desc"><summary>{v.title}<ChevronDown size={17}/></summary>
+            <p>{details.description}</p><small>{v.bvid}</small></details>
+          <div className="watch-stats">
+            {v.views!=null && <span><Play size={13}/>{formatCount(v.views)}</span>}
+            {v.danmaku!=null && <span><DanmakuIcon size={15}/>{formatCount(v.danmaku)}</span>}
+            {!!v.published && <span>{age(v.published)}</span>}
+          </div>
+          <Reactions details={details} part={part}/>
+          {chapters}
+          {!epId && <Related items={related}/>}
+        </div>
+        {comments && <Comments aid={part.aid} total={details.replies}/>}
+      </div>
+    </>}
+  </div>
   return <div className="watch-page">
     <section className="watch-main">
       <div className="watch-stage">
@@ -210,17 +289,7 @@ export function Watch({query}: {query: string}) {
         </div>
         <Reactions key={part.aid + ":" + profile.mid} details={details} part={part}/>
       </div>
-      {parts.length > 1 && <section className="chapters">
-        <h2>选集 <small>{parts.indexOf(part) + 1} / {parts.length}</small>
-          <label><input type="checkbox" checked={autoNext} onChange={e => {
-            localStorage.setItem('autoNext', String(e.target.checked))
-            setAutoNext(e.target.checked)
-          }}/>自动连播</label>
-        </h2>
-        <div>{parts.map(item => <button className={item === part ? 'selected' : ''} key={item.cid} onClick={() => play(item)}>
-          <span className="truncate">{epId ? '' : 'P' + item.part + '  '}{item.title}</span>
-          <time>{duration(item.duration)}</time><Preview video={item} floating/></button>)}</div>
-      </section>}
+      {chapters}
       {!epId && <Related items={related}/>}
     </div>
   </div>

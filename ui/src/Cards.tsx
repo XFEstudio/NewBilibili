@@ -55,7 +55,7 @@ function VideoCard({video: v, rank, onRemove, home, parts, preview, hover}: Card
     const isContext = e.type === 'contextmenu'
     const x = isContext ? e.clientX : rect.right - 194
     const y = isContext ? e.clientY : rect.bottom + 4
-    setPoint({left: Math.min(x, window.innerWidth - 210), top: Math.min(y, window.innerHeight - 250)})
+    setPoint({left: Math.max(8, Math.min(x, window.innerWidth - 210)), top: Math.min(y, window.innerHeight - 250)})
   }
   function showCreator() {
     rememberVideos(profile, [v])

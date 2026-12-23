@@ -59,7 +59,7 @@ export function renderDanmaku(video: HTMLVideoElement, overlay: HTMLElement, pre
     overlay.replaceChildren()
     const height = overlay.clientHeight
     width = overlay.clientWidth
-    const base = prefs.screenSync === false ? 25 : standardFontSize(height)
+    const base = prefs.screenSync === false ? 25 : standardFontSize(Math.min(height, width * 1.25))
     fontScale = (base / 25) * prefs.size / 100
     const usable = Math.floor(height * (prefs.avoidSubtitle ? .85 : 1)) - 8
     lanes = new Lanes(width, Math.max(0, usable), prefs.speed, prefs.area)

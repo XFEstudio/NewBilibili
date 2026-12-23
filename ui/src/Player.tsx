@@ -3,7 +3,8 @@ import { Check, ChevronDown, Expand, LoaderCircle, Maximize, Minimize, Pause, Pi
   RefreshCw, Repeat1, Shrink, SkipForward, X } from 'lucide-react'
 import { flushSync } from 'react-dom'
 import { activateMp4, prepareMp4, releaseMp4 } from './mp4Switch'
-import { api, request } from './bridge'
+import { swipe, onBack } from './phoneNav'
+import { api, phone, request } from './bridge'
 import { useSession } from './context'
 import { DanmakuBar, DanmakuOverlay, useDanmaku } from './Danmaku'
 import { attachDash, playable, qualityChoices, type Choice, type Streams } from './dash'
@@ -16,7 +17,7 @@ import { VolumeControl, useVolume } from './Volume'
 import './player.css'
 
 export type Part = {aid: number; cid: number; bvid: string; part: number; epId: number; title: string; duration: number}
-type PlayerProps = {autoNext: boolean; related: Video[]; part: Part; start: number; title: string; poster: string; next?: () => void}
+type PlayerProps = {mobile?:{wide:boolean; flip:()=>void;move?:(step:number)=>void};autoNext: boolean; related: Video[]; part: Part; start: number; title: string; poster: string; next?: () => void}
 const rates = [.5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
 const clamp = (x: number, max: number) => Math.min(max, Math.max(x, 0))
 const fmt = (x: number) => duration(Math.floor(x))
@@ -158,7 +159,7 @@ function useProgress(player: RefObject<HTMLVideoElement | null>, part: Part) {
   return key
 }
 
-export function Player({part, start, title, poster, next, related, autoNext}: PlayerProps) {
+export function Player({part, start, title, poster, next, related, autoNext, mobile}: PlayerProps) {
   const [source, setSource] = useState<'dash' | 'mp4' | 'native'>('dash')
   // A cross-origin response without CORS needs a fresh, unconnected element.
   const native = source === 'native'
@@ -213,7 +214,17 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
     setMenu('')
     wake()
   }
+  const finger=useRef<{x:number;y:number;time:number;position:number;id:number}|null>(null)
+  const [preview,setPreview]=useState<number>()
+  const tap=useRef(0)
+  const preventClick=useRef(false)
+  useEffect(()=>phone ? onBack(()=>{
+    if(!menu)return false
+    setMenu('')
+    return true
+  }) : undefined,[menu])
   function fullscreen() {
+    if(mobile) return mobile.flip()
     if (document.fullscreenElement) void document.exitFullscreen()
     else void root.current?.requestFullscreen().catch(() => notify('无法进入全屏'))
   }
@@ -299,7 +310,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
       document.removeEventListener('fullscreenchange', changed)
       window.removeEventListener('pointerdown', dismiss)
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
-      void api.compact(false).catch(() => {})
+      if(!phone) void api.compact(false).catch(() => {})
     }
   }, [])
   useEffect(() => {
@@ -343,7 +354,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
         if (failed) return
         failed = true
         remember()
-        if (!recovered.current) {
+        if (!recovered.current && (!mobile || loadedOnce)) {
           recovered.current = true
           setRetry(n => n + 1)
           return
@@ -557,7 +568,36 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
     {mini && !full && <div className="mini-head"><span className="truncate">{title}</span>
       <button onClick={compact}><Shrink size={15}/>还原</button>
       <button title="关闭窗口" onClick={() => void api.windowCommand('close')}><X size={16}/></button></div>}
-    <div className="screen" onContextMenu={e => {
+    <div className="screen" onPointerDown={e=>{
+      if(!mobile || e.pointerType!=='touch' || !e.isPrimary || !(e.target instanceof Element) ||
+        e.target.closest('button,input') || !e.target.closest('video,.dm-layer,.video-failure')) return
+      finger.current={x:e.clientX,y:e.clientY,time:performance.now(),position:player.current!.currentTime,id:e.pointerId}
+      preventClick.current=false
+      if (!error) right.current?.down(false)
+    }} onPointerMove={e=>{
+      const start=finger.current
+      if(!start || start.id!==e.pointerId)return
+      const dx=e.clientX-start.x,dy=e.clientY-start.y
+      if(Math.max(Math.abs(dx),Math.abs(dy))>10){
+        right.current?.cancel()
+        preventClick.current=true
+        const v=player.current!
+        if(Math.abs(dx)>Math.abs(dy)*1.4 && Number.isFinite(v.duration))
+          setPreview(clamp(start.position+dx*90/e.currentTarget.clientWidth,v.duration))
+      }
+    }} onPointerCancel={()=>{if(finger.current){finger.current=null;right.current?.cancel();setPreview(undefined)}}}
+    onPointerUp={e=>{
+      const start=finger.current
+      if(!start || start.id!==e.pointerId)return
+      finger.current=null
+      right.current?.cancel()
+      const step=swipe(e.clientX-start.x,e.clientY-start.y)
+      if(performance.now()-start.time>290 || step)preventClick.current=true
+      if(step && !mobile?.wide)mobile?.move?.(step)
+      else if(preview!=null){player.current!.currentTime=preview;wake()}
+      setPreview(undefined)
+    }} onContextMenu={e => {
+      if(mobile){e.preventDefault();return}
       if ((e.target as HTMLElement).closest('.deck, .end-screen')) return
       const hit = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-dm-id]')).reverse().find(node => {
         const box = node.getBoundingClientRect()
@@ -572,12 +612,20 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
         <video key={native ? 'native' + index : index} crossOrigin={native ? undefined : 'anonymous'} className="standby" aria-hidden muted playsInline preload="none"
           ref={index === 0 ? first : second}/> :
         <video key={native ? 'native' + index : index} crossOrigin={native ? undefined : 'anonymous'} ref={player} poster={poster} muted={audio.muted} loop={loop} playsInline preload="auto"
-        onClick={toggle} onDoubleClick={fullscreen}
+        onClick={()=>{
+          if(!mobile)return toggle()
+          if(preventClick.current){preventClick.current=false;return}
+          if(mobile.move||player.current?.paused||performance.now()-tap.current<280)toggle()
+          else if(hidden)wake()
+          else setIdle(true)
+          tap.current=performance.now()
+        }} onDoubleClick={mobile?undefined:fullscreen}
         onSeeking={() => setEnded(false)} onEmptied={() => setEnded(false)}
         onPlay={() => { setEnded(false); setPlaying(true) }} onPause={() => { setPlaying(false); setWaiting(false) }}
         onPlaying={() => { setWaiting(false); wake() }} onWaiting={() => setWaiting(true)} onCanPlay={() => setWaiting(false)}
         onEnded={() => {
           if (loop) return
+          if (mobile?.move) {player.current!.currentTime=0; void player.current!.play().catch(()=>{});return}
           if (autoNext && next) return next()
           setPlaying(false)
           setWaiting(false)
@@ -587,12 +635,14 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
         }}/>)}
       <DanmakuOverlay state={dm}/>
       {cached > 0 && !hidden && <span className="cache-meter">已缓存至 {cached}%</span>}
+      {preview!=null && <div className="boost-indicator">{fmt(preview)}</div>}
       {boosting && <div className="boost-indicator" role="status"><SkipForward size={16}/>3× 快进中</div>}
       {error ? <div className="video-failure"><p>{error}</p><div className="row">
         <button className="primary" onClick={() => { autoplay.current = true; recovered.current = false; setSource('dash'); setRetry(n => n+1) }}>
           <RefreshCw size={16}/>重试</button>
         {source === 'dash' && <button onClick={() => { autoplay.current = true; setSource('mp4') }}>兼容线路</button>}
         {!profile.loggedIn && <button onClick={login}>扫码登录</button>}
+        {mobile?.move && !mobile.wide && <button onClick={()=>mobile.move?.(1)}>下一条</button>}
       </div></div> : ended ? <EndScreen items={related} replay={toggle} next={next}/> : waiting ? <div className="center-play loading"><LoaderCircle className="spin"/></div> :
         !playing && <button className="center-play" title="播放" onClick={toggle}><Play fill="currentColor"/></button>}
       <div className="deck">
@@ -600,7 +650,7 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
           {playing ? <Pause fill="currentColor"/> : <Play fill="currentColor"/>}</button>
         {next && <button title="下一个" onClick={next}><SkipForward/></button>}
         <Timeline player={player}/>
-        <DanmakuBar state={dm}/>
+        {(!mobile || mobile.move || mobile.wide) && <DanmakuBar state={dm}/>}
         <VolumeControl audio={audio}/>
         <button title="单集循环" className={'loop' + (loop ? ' on' : '')} aria-pressed={loop} onClick={() => setLoop(!loop)}><Repeat1/></button>
         <div className="player-options">
@@ -633,13 +683,14 @@ export function Player({part, start, title, poster, next, related, autoNext}: Pl
             }}>{rate}×{speed === rate && <Check size={14}/>}</button>)}
           </div>}
         </div>
-        {!full && !mini && <>
+        {!mobile && !full && !mini && <>
           <button title="置顶小窗" onClick={compact}><PictureInPicture2/></button>
           <button title="宽屏" onClick={() => { setWide(!wide); root.current?.scrollIntoView({block: 'start'}) }}>
             {wide ? <Shrink/> : <Expand/>}</button>
         </>}
-        <button title={full ? '退出全屏' : '全屏 (F)'} onClick={fullscreen}>{full ? <Minimize/> : <Maximize/>}</button>
+        <button title={full || mobile?.wide ? '退出全屏' : '全屏 (F)'} onClick={fullscreen}>{full || mobile?.wide ? <Minimize/> : <Maximize/>}</button>
       </div>
     </div>
+    {mobile && !mobile.move && !mobile.wide && <DanmakuBar state={dm}/>}
   </div>
 }

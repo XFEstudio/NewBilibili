@@ -31,6 +31,18 @@ public sealed class PlaybackTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MobileSelectsHtml5WithoutChangingDesktopOrAllowingRestrictedTracks(bool mobile)
+    {
+        var stub = new Stub(Nav, Response(new { is_drm = true }));
+        using var http = new HttpClient(stub);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new PlaybackApi(http).GetStreamsAsync(Bv, 3, 0, 80, false, default, mobile));
+        Assert.Equal(mobile, stub.Requests.Last().Path.Contains("platform=html5"));
+    }
+
     [Fact]
     public async Task MultiPartArchivePreservesPerPartIdsAndIgnoresForeignRedirects()
     {

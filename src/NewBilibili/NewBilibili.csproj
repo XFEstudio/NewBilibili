@@ -13,6 +13,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/*.cs" Link="Shared/%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" GeneratePathProperty="true" />
     <PackageReference Include="QRCoder" Version="1.9.0" GeneratePathProperty="true" />
     <Content Include="$(PkgQRCoder)/LICENSE.txt" Link="licenses/QRCoder.txt" CopyToPublishDirectory="PreserveNewest" />

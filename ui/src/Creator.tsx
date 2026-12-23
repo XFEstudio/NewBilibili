@@ -41,7 +41,7 @@ export function Follow({user, onChange}: {user: SpaceInfo; onChange?: (add: bool
 }
 
 
-export function CreatorPanel({video}: {video: Video}) {
+export function CreatorPanel({video,story}: {video: Video; story?:boolean}) {
   const {open} = useSession()
   const [user, setUser] = useState<SpaceInfo>()
   const [failed, setFailed] = useState(false)
@@ -56,6 +56,10 @@ export function CreatorPanel({video}: {video: Video}) {
     }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
   }, [mid, retry])
+  if(story) return <div className="m-story-user">
+    <button onClick={()=>open(spaceUrl(mid))}><Avatar url={user?.avatar||avatar} name={author}/><span className="truncate">{author}</span></button>
+    {user && <Follow user={user}/>}
+  </div>
   return <div className="creator-panel">
     <div className="creator-head">
       <button className="watch-author" onClick={() => open(spaceUrl(mid))} title={user?.bio || '查看个人空间'}>

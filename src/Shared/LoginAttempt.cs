@@ -1,4 +1,4 @@
-using Microsoft.Web.WebView2.Core;
+using System.Net;
 using NewBilibili.Core.Api;
 using QRCoder;
 
@@ -33,7 +33,7 @@ internal sealed class LoginAttempt : IDisposable
         return "data:image/png;base64," + Convert.ToBase64String(png);
     }
 
-    public async Task<string> PollAsync(CoreWebView2CookieManager manager)
+    public async Task<string> PollAsync(Action<Cookie> commit)
     {
         _token.ThrowIfCancellationRequested();
         if (!_ready || _polling) throw new OperationCanceledException();
@@ -47,20 +47,13 @@ internal sealed class LoginAttempt : IDisposable
             // Stage all cookies before committing the session. Never accept cookies from the UI.
             var cookies = _client.Cookies.Where(c => !c.Expired &&
                 c.Domain.TrimStart('.').Equals("bilibili.com", StringComparison.OrdinalIgnoreCase) &&
-                c.Path == "/").Select(c =>
-            {
-                var cookie = manager.CreateCookie(c.Name, c.Value, ".bilibili.com", "/");
-                cookie.IsSecure = true;
-                cookie.IsHttpOnly = c.HttpOnly || c.Name == "SESSDATA";
-                if (c.Expires != DateTime.MinValue) cookie.Expires = c.Expires.ToUniversalTime();
-                return cookie;
-            }).ToList();
+                c.Path == "/").ToList();
             if (!cookies.Any(c => c.Name == "SESSDATA" && c.Value.Length > 0))
                 throw new InvalidOperationException();
             // Stay on the UI thread until authChanged is sent. A close or refresh
             // must not interrupt a committed session between these writes and the profile reload.
             foreach (var cookie in cookies.OrderBy(c => c.Name == "SESSDATA"))
-                manager.AddOrUpdateCookie(cookie);
+                commit(cookie);
             return "confirmed";
         }
         finally

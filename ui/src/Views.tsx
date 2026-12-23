@@ -46,7 +46,7 @@ export function Blank({message, retry, signedOut, children}: {
   </div>
 }
 
-export function Home({visible}: {visible: boolean}) {
+export function Home({visible, refreshId = 0}: {visible: boolean; refreshId?: number}) {
   const {profile, prefs, open} = useSession()
   const home = useRef<HTMLDivElement>(null)
   const [history] = useState(() => new FeedHistory(profile.loggedIn ? profile.mid : 0))
@@ -88,6 +88,8 @@ export function Home({visible}: {visible: boolean}) {
     batchDay.current = new Date().toDateString()
     run('refresh')
   }
+  const userRefresh = useEffectEvent(refresh)
+  useLayoutEffect(() => { if (refreshId) userRefresh() }, [refreshId])
   const resume = useEffectEvent(() => {
     if (!document.hidden && applied.current && batchDay.current !== new Date().toDateString()) refresh()
   })

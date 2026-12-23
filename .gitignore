@@ -6,6 +6,11 @@
 *.user
 *.suo
 *.pfx
+*.jks
+*.keystore
+*.p12
+*.apk
+*.idsig
 *.log
 *.WebView2/
 ui/dist/

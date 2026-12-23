@@ -6,7 +6,7 @@ import { Settings } from '../src/preferences'
 import { defaultPrefs } from '../src/utils'
 import { Home } from '../src/Views'
 
-vi.mock('../src/bridge', () => ({api: {}}))
+vi.mock('../src/bridge', () => ({api: {},phone:false}))
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('following ratio placement', () => {

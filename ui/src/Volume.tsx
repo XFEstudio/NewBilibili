@@ -17,7 +17,7 @@ export function useVolume(player: RefObject<HTMLVideoElement | null>, live = fal
   useLayoutEffect(() => {
     const video = player.current
     if (!video) return
-    const detach = live || video.crossOrigin ? attachLeveler(video) : undefined
+    const detach = !window.newBiliAndroid && (live || video.crossOrigin) ? attachLeveler(video) : undefined
     function sync(event: StorageEvent) {
       if (event.key === 'volume') setVolume(storedVolume())
     }

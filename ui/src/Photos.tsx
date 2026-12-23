@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react'
 
-import { request } from './bridge'
+import { phone, request } from './bridge'
 
 export function RichText({text, emotes}: {text: string; emotes?: Record<string, string>}) {
   if (!emotes) return text
@@ -18,7 +18,7 @@ export function Photos({images, label = '动态图片'}: {images: string[]; labe
     show('')
     try {
       const path = await request<string>('saveImage', {query:url})
-      show('已保存至 ' + path)
+      show(phone ? '原图已保存到相册 / NewBilibili' : '已保存至 ' + path)
     } catch (e) { show((e as Error).message) }
     finally { setSaving(false) }
   }

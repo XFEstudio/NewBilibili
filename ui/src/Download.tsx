@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { Download, XCircle } from 'lucide-react'
 import type { Part } from './Player'
-import { api, request } from './bridge'
+import { api, phone, request } from './bridge'
 import { useSession } from './context'
 
 const jobs = new Map<number, number>()
@@ -32,7 +32,7 @@ export function DownloadButton({part, title}: {part:Part; title:string}) {
         cid, bvid, epId, quality:Number(localStorage.getItem('quality')) || 80,
         text:title + (part.part > 1 ? ' P' + part.part : ''),
       })
-      notify(result.label + ' 已保存到 视频 / NewBilibili')
+      notify(result.label + (phone ? ' 已保存到相册 / NewBilibili' : ' 已保存到 视频 / NewBilibili'))
     } catch (err) { notify((err as Error).message) }
     finally { update(cid) }
   }

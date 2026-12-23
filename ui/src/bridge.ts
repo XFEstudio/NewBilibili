@@ -6,7 +6,19 @@ interface Bridge {
   postMessage(message: unknown): void
   addEventListener(type: 'message', handler: (event: MessageEvent) => void): void
 }
-const host = typeof window === 'undefined' ? undefined : (window as Window & { chrome?: { webview?: Bridge } }).chrome?.webview
+declare global {
+  interface Window {
+    newBiliAndroid?: {postMessage(data: string): void}
+    newBiliReceive?: (data: unknown) => void
+    newBiliBack?: () => void
+  }
+}
+export const phone = typeof window !== 'undefined' && !!window.newBiliAndroid
+const android: Bridge = {
+  postMessage: data => window.newBiliAndroid!.postMessage(JSON.stringify(data)),
+  addEventListener: (_, handle) => { window.newBiliReceive = data => handle(new MessageEvent('message',{data})) }
+}
+const host = phone ? android : typeof window === 'undefined' ? undefined : (window as Window & { chrome?: { webview?: Bridge } }).chrome?.webview
 let sequence = 0
 const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }>()
 const events = new EventTarget()

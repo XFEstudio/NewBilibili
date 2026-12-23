@@ -21,6 +21,8 @@ import { Watch } from './Watch'
 import { browseHistory, localRoute, playbackPage, playerRoute, type PageName, type Route } from './routes'
 import logo from './logo.svg'
 import './styles.css'
+import { phone } from './bridge'
+import { Phone } from './Phone'
 
 const playerWindow = playerRoute(location.hash)
 const first: Route = playerWindow ?? (location.hash === '#settings' ? {page: 'settings', query: ''} :
@@ -74,7 +76,8 @@ function App() {
     load()
     return off
   }, [load])
-  if (!profile) return <div className="splash"><WindowButtons/><img src={logo} alt="NewBilibili"/><LoaderCircle className="spin"/></div>
+  if (!profile) return <div className="splash">{!phone && <WindowButtons/>}<img src={logo} alt="NewBilibili"/><LoaderCircle className="spin"/></div>
+  if (phone) return <Phone key={profile.mid} profile={profile} error={error} retry={load}/>
   return <Desktop key={profile.mid} navigation={navigation} profile={profile} error={error} retry={load} />
 }
 
@@ -360,4 +363,4 @@ function Desktop({profile, error, retry, navigation}: {
   </SessionContext.Provider>
 }
 
-createRoot(document.getElementById('root')!).render(<><App />{!playerWindow && <DesktopDialogs/>}</>)
+createRoot(document.getElementById('root')!).render(<><App />{!phone && !playerWindow && <DesktopDialogs/>}</>)

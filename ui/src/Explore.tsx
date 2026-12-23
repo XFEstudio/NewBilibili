@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import {
   Bell, ChevronRight, CirclePlay, Copy, Eye, ImageOff, LoaderCircle, LogOut, Radio, Star, UserRound,
 } from 'lucide-react'
-import { api, request } from './bridge'
+import { onBack } from './phoneNav'
+import { api, phone, request } from './bridge'
 import { Avatar, Cards } from './Cards'
 import { useSession } from './context'
 import { cachedUploads } from './exploreHistory'
@@ -242,6 +243,13 @@ function Room({id}: {id: number}) {
   const [media, setMedia] = useState<HTMLVideoElement>()
   const player = useRef<ReturnType<typeof roomPlayer> | null>(null)
   const data = active ?? stream.data
+  const [wide,setWide]=useState(false)
+  useEffect(()=>{
+    if(!wide) return
+    void request('display',{source:'wide'})
+    const off=onBack(()=>{setWide(false);return true})
+    return ()=>{off();void request('display',{source:'normal'})}
+  },[wide])
   useLayoutEffect(() => {
     setError('')
     setActive(undefined)
@@ -278,7 +286,8 @@ function Room({id}: {id: number}) {
   return <div className="ex-room">
     <Header title={about.data?.title || '直播间 ' + id} resource={stream}/>
     {!data ? <Status {...stream}/> : <>
-      <div className="ex-broadcast">
+      <div className={'ex-broadcast'+(wide?' expanded':'')}>
+        {phone && <button className="m-file-zoom" onClick={()=>setWide(!wide)}>{wide?'退出全屏':'全屏'}</button>}
         <div className="ex-stream" ref={host}/>
         {error && <div role="alert">{error}<button className="primary" onClick={stream.reload}>重新连接</button></div>}
       </div>

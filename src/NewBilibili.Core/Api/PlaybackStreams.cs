@@ -12,7 +12,7 @@ public sealed record PlaybackStreams(double Duration, PlaybackTrack[] Video, Pla
 public sealed partial class PlaybackApi
 {
     public async Task<PlaybackStreams> GetStreamsAsync(string? bvid, long cid, long epId, int quality,
-        bool mp4, CancellationToken ct)
+        bool mp4, CancellationToken ct, bool mobile = false)
     {
         if (epId <= 0 && !VideoParser.IsBvid(bvid)) throw new InvalidOperationException("视频编号无效");
         var contentId = Id(cid);
@@ -21,17 +21,20 @@ public sealed partial class PlaybackApi
         const string capabilities = "4048";
         var endpoint = epId > 0 ? $"pgc/player/web/playurl?ep_id={epId}" : $"x/player/playurl?bvid={bvid}";
         var format = mp4 ? "fnval=1&platform=html5" : $"fnval={capabilities}&fourk=1";
+        if (mobile && !mp4) format += "&platform=html5";
         var route = $"{endpoint}&cid={contentId}&qn={qn}&fnver=0&{format}";
         if (!mp4 && epId <= 0)
         {
             // Keep the regular playurl route available when nav has no signing images.
             try
             {
-                var query = await ExploreWbi.QueryAsync(http, new()
+                var options = new Dictionary<string, string>
                 {
                     ["bvid"] = bvid!, ["cid"] = contentId, ["qn"] = Id(qn),
                     ["fnval"] = capabilities, ["fnver"] = "0", ["fourk"] = "1"
-                }, ct).ConfigureAwait(false);
+                };
+                if (mobile) options["platform"] = "html5";
+                var query = await ExploreWbi.QueryAsync(http, options, ct).ConfigureAwait(false);
                 route = "x/player/wbi/playurl?" + query;
             }
             catch (Exception e) when (e is InvalidOperationException or HttpRequestException or JsonException) { }
