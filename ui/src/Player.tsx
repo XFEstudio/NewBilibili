@@ -1,5 +1,5 @@
 import { createRef, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { Check, ChevronDown, Expand, LoaderCircle, Maximize, Minimize, Pause, PictureInPicture2, Play,
+import { Smartphone, Check, ChevronDown, Expand, LoaderCircle, Maximize, Minimize, Pause, PictureInPicture2, Play,
   RefreshCw, Repeat1, Shrink, SkipForward, X } from 'lucide-react'
 import { flushSync } from 'react-dom'
 import { activateMp4, prepareMp4, releaseMp4 } from './mp4Switch'
@@ -16,8 +16,8 @@ import { duration } from './utils'
 import { VolumeControl, useVolume } from './Volume'
 import './player.css'
 
-export type Part = {aid: number; cid: number; bvid: string; part: number; epId: number; title: string; duration: number}
-type PlayerProps = {mobile?:{wide:boolean; flip:()=>void;move?:(step:number)=>void};autoNext: boolean; related: Video[]; part: Part; start: number; title: string; poster: string; next?: () => void}
+export type Part = {portrait?:boolean|null; aid: number; cid: number; bvid: string; part: number; epId: number; title: string; duration: number}
+type PlayerProps = {mobile?:{wide:boolean; flip:()=>void;story?:()=>void; detect?:(portrait:boolean)=>void;move?:(step:number)=>void};autoNext: boolean; related: Video[]; part: Part; start: number; title: string; poster: string; next?: () => void}
 const rates = [.5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
 const clamp = (x: number, max: number) => Math.min(max, Math.max(x, 0))
 const fmt = (x: number) => duration(Math.floor(x))
@@ -480,7 +480,7 @@ export function Player({part, start, title, poster, next, related, autoNext, mob
           direct = true
           mp4 = [...data.mp4]
           bindMp4(data, quality ? data.quality : 0)
-          if (quality && quality !== data.quality) notify('当前账号可播放 ' + data.label)
+          if (quality && quality !== data.quality && (!mobile?.move || preference)) notify('当前账号可播放 ' + data.label)
           v.src = mp4.shift()!
         } else {
           const rows = playable(data.video, true)
@@ -593,8 +593,7 @@ export function Player({part, start, title, poster, next, related, autoNext, mob
       right.current?.cancel()
       const step=swipe(e.clientX-start.x,e.clientY-start.y)
       if(performance.now()-start.time>290 || step)preventClick.current=true
-      if(step && !mobile?.wide)mobile?.move?.(step)
-      else if(preview!=null){player.current!.currentTime=preview;wake()}
+      if(!step && preview!=null){player.current!.currentTime=preview;wake()}
       setPreview(undefined)
     }} onContextMenu={e => {
       if(mobile){e.preventDefault();return}
@@ -621,6 +620,10 @@ export function Player({part, start, title, poster, next, related, autoNext, mob
           tap.current=performance.now()
         }} onDoubleClick={mobile?undefined:fullscreen}
         onSeeking={() => setEnded(false)} onEmptied={() => setEnded(false)}
+        onLoadedMetadata={e=>{
+          const v=e.currentTarget
+          if(v.videoWidth && v.videoHeight && !mobile?.wide) mobile?.detect?.(v.videoHeight>v.videoWidth)
+        }}
         onPlay={() => { setEnded(false); setPlaying(true) }} onPause={() => { setPlaying(false); setWaiting(false) }}
         onPlaying={() => { setWaiting(false); wake() }} onWaiting={() => setWaiting(true)} onCanPlay={() => setWaiting(false)}
         onEnded={() => {
@@ -641,7 +644,7 @@ export function Player({part, start, title, poster, next, related, autoNext, mob
         <button className="primary" onClick={() => { autoplay.current = true; recovered.current = false; setSource('dash'); setRetry(n => n+1) }}>
           <RefreshCw size={16}/>重试</button>
         {source === 'dash' && <button onClick={() => { autoplay.current = true; setSource('mp4') }}>兼容线路</button>}
-        {!profile.loggedIn && <button onClick={login}>扫码登录</button>}
+        {!profile.loggedIn && <button onClick={login}>{phone ? '手机号登录' : '扫码登录'}</button>}
         {mobile?.move && !mobile.wide && <button onClick={()=>mobile.move?.(1)}>下一条</button>}
       </div></div> : ended ? <EndScreen items={related} replay={toggle} next={next}/> : waiting ? <div className="center-play loading"><LoaderCircle className="spin"/></div> :
         !playing && <button className="center-play" title="播放" onClick={toggle}><Play fill="currentColor"/></button>}
@@ -688,6 +691,7 @@ export function Player({part, start, title, poster, next, related, autoNext, mob
           <button title="宽屏" onClick={() => { setWide(!wide); root.current?.scrollIntoView({block: 'start'}) }}>
             {wide ? <Shrink/> : <Expand/>}</button>
         </>}
+        {mobile?.story && !mobile.wide && <button title="竖屏模式" aria-label="竖屏模式" className="portrait-button" onClick={mobile.story}><Smartphone size={17}/>竖屏</button>}
         <button title={full || mobile?.wide ? '退出全屏' : '全屏 (F)'} onClick={fullscreen}>{full || mobile?.wide ? <Minimize/> : <Maximize/>}</button>
       </div>
     </div>

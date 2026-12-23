@@ -79,7 +79,7 @@ export function Settings({prefs, save, separate = false, setSeparate}: Props & W
       <h2>已隐藏 {prefs.hiddenIds.length} 个视频</h2>
       <button className="text-btn" disabled={!prefs.hiddenIds.length} onClick={() => save({hiddenIds: []})}>全部恢复</button>
     </section>
-    <p>NewBilibili {phone ? 'Android 0.1.0 · 非官方客户端' : '0.6.0 · 非官方桌面客户端'}</p>
+    <p>NewBilibili {phone ? 'Android 0.2.0 · 非官方客户端' : '0.6.0 · 非官方桌面客户端'}</p>
   </div>
 }
 

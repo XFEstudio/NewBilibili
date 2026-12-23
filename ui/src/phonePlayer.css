@@ -55,7 +55,8 @@
 .m-stage .video-failure .row button:not(.primary) { background:#ffffff21 }
 .m-switch { flex:none; border-bottom:1px solid var(--line); height:42px; justify-content:flex-start; gap:24px; padding-left:13px }
 .m-switch button,.m-switch button[aria-pressed=true] { font-size:14px }
-.m-details { overflow-y:auto; padding:0 13px 22px; flex:1; min-height:0; overflow-wrap:anywhere }
+.m-panes { display:flex; flex:1; min-width:0; min-height:0; overflow-x:auto; overflow-y:hidden; scroll-snap-type:x mandatory; overscroll-behavior-x:contain }
+.m-details { scroll-snap-align:start; overflow-y:auto; padding:0 13px 22px; flex:0 0 100%; min-width:0; min-height:0; overflow-wrap:anywhere }
 .m-details .creator-panel { margin:13px 0; padding:0; background:none }
 .m-details .creator-stats { margin-top:8px }
 .m-details .creator-stats b { font-size:12px }
@@ -82,7 +83,7 @@
 .m-watch.story:not(.wide) .deck .dm-options { left:-40px }
 .m-watch.story:not(.wide) .deck .sound,.m-watch.story:not(.wide) .deck time { display:none }
 .m-watch.story .m-caption { color:white; position:absolute; left:15px; bottom:65px; right:74px; text-shadow:0 1px 6px #000 }
-.m-caption button { display:block; max-width:100%; font-size:16px; text-shadow:inherit; font-weight:600 }
+.m-caption button { max-width:100%; font-size:16px; text-shadow:inherit; font-weight:600 }
 
 .m-watch.story:has(.dm-input:focus-within) :is(.m-caption,.m-stack) { display:none }
 .m-stack { position:absolute; bottom:73px; right:8px; width:53px; color:white; text-align:center }
@@ -98,6 +99,8 @@
 .m-sheet { width:100%; height:70%; border-radius:17px 17px 0 0; overflow:auto; padding:0 14px 16px; background:var(--bg) }
 .m-sheet>button { float:right; width:35px; height:44px; position:sticky; top:0; background:var(--bg); border-radius:10px; z-index:2 }
 .m-watch .m-stage .screen:has(.dm-options,.dm-input:focus-within) .deck { opacity:1; pointer-events:auto }
+.m-stage .deck .portrait-button { gap:1px; white-space:nowrap; font-size:12px }
+.m-stage .deck .portrait-button svg { width:15px }
 @media(max-width:355px) {
   .m-stage .deck time span,.m-stage .deck .sound { display:none }
   .m-stage .deck>button,.m-stage .player-options>button { padding:0; min-width:26px }
@@ -112,3 +115,14 @@
   .m-details .watch-tools span { display:none }
   .m-details .creator-stats { flex-wrap:wrap }
 }
+.m-reel,.m-track { height:100%; position:relative }
+.m-reel { overflow:hidden }
+.m-watch.story .m-caption,.m-watch.story .m-stack { touch-action:none }
+.m-neighbour,.m-track .m-loading { position:absolute; inset:0; height:100%; width:100%; display:grid; place-items:center;
+  background:#100f12; color:white; overflow:hidden; pointer-events:none }
+.m-neighbour img,.m-neighbour canvas,.m-track .m-loading img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain }
+.m-track :is(.m-loading,.m-neighbour) img.m-haze { object-fit:cover; filter:blur(22px); transform:scale(1.22); opacity:.46 }
+.m-watch.story .screen>.center-play,.m-track:has(.m-neighbour)>.blank { touch-action:none }
+.m-reel:has(.m-neighbour) { background:#100f12 }
+.m-neighbour span { position:absolute; bottom:70px; left:15px; right:32px; font-size:15px; line-height:1.55; text-shadow:0 1px 5px #000 }
+.m-track .m-loading svg { z-index:1 }

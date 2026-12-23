@@ -538,7 +538,7 @@ function Account() {
     </section>
     <section>
       <h2>登录状态</h2>
-      <p>退出后会清除此客户端的登录凭据。下次使用时可重新扫码登录。</p>
+      <p>退出后会清除此客户端的登录凭据。下次使用时可重新登录。</p>
       <div className="row"><button className="secondary" onClick={() => void api.logout().catch(e => notify(e.message))}>
         <LogOut size={16}/>退出本机登录
       </button></div>

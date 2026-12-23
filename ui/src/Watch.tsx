@@ -1,5 +1,5 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { ChevronLeft, MessageCircle, Share2, Smartphone, Check, Clock3, Copy, Folder, ChevronDown, LoaderCircle, Play, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useEffectEvent, useRef, useState } from 'react'
+import { ChevronLeft, MessageCircle, Share2, Check, Clock3, Copy, Folder, ChevronDown, LoaderCircle, Play, X } from 'lucide-react'
 import { DanmakuIcon } from './DanmakuIcon'
 import { DownloadButton } from './Download'
 import { Preview } from './HoverPreview'
@@ -155,14 +155,16 @@ function Related({items}: {items: Video[]}) {
   </section>
 }
 
-type MobilePlayer = {back:()=>void;story?:()=>void;move?:(step:number)=>void}
+type MobilePlayer = {back:()=>void;story?:()=>void;detect?:(portrait:boolean)=>void;poster?:string;remember?:(cover:string,title:string)=>void;move?:(step:number)=>void}
 export function Watch({query,mobile}: {query: string;mobile?:MobilePlayer}) {
   const story=!!mobile?.move
   const [wide,setWide]=useState(false)
   const [fill,zoom]=useState(false)
   const [comments,showComments]=useState(false)
   const scroll=useRef<HTMLDivElement>(null)
-  useEffect(()=>{if(story) showComments(false)},[story])
+  const [commentsLoaded,loadComments]=useState(false)
+  const selectedTab=useRef(0)
+  useEffect(()=>{if(story) {showComments(false);selectedTab.current=0}},[story])
   useEffect(()=>{
     if(!mobile) return
     const source=wide?'wide':story?'story':'normal'
@@ -201,11 +203,23 @@ export function Watch({query,mobile}: {query: string;mobile?:MobilePlayer}) {
     }).catch(e => { if (!canceled) setError(e.message) })
     return () => { canceled = true }
   }, [query, retry, profile])
-  if (error) return <Blank message={error} retry={() => setRetry(n => n + 1)}>{mobile && <button className="text-btn" onClick={mobile.move?()=>mobile.move!(1):mobile.back}>{story?"下一条":"返回"}</button>}</Blank>
-  if (!details) return <div className="blank"><LoaderCircle className="spin"/></div>
-  const {video: v, parts, epId} = details
   const target = watchTarget(query)
-  const part = parts.find(item => epId ? item.epId === epId : item.part === target.part) ?? parts[0]
+  const part = details && (details.parts.find(item => details.epId ? item.epId === details.epId : item.part === target.part) ?? details.parts[0])
+  useLayoutEffect(()=>{
+    if(details) mobile?.remember?.(details.video.cover,details.video.title)
+    if(part?.portrait!=null) mobile?.detect?.(part.portrait)
+  },[part])
+  useEffect(()=>{
+    const pane=scroll.current
+    if(!pane) return
+    const resize=new ResizeObserver(()=>{if(pane.clientWidth) pane.scrollLeft=selectedTab.current*pane.clientWidth})
+    resize.observe(pane)
+    return ()=>resize.disconnect()
+  },[story,part])
+  if (error) return <Blank message={error} retry={() => setRetry(n => n + 1)}>{mobile && <button className="text-btn" onClick={mobile.move?()=>mobile.move!(1):mobile.back}>{story?"下一条":"返回"}</button>}</Blank>
+  if (!details || !part) return <div className="blank m-loading">
+    {mobile?.poster && <><img className="m-haze" alt="" src={mobile.poster}/><img alt="" src={mobile.poster}/></>}<LoaderCircle className="spin"/></div>
+  const {video: v, parts, epId} = details
   const next = parts[parts.indexOf(part) + 1]
   function play(p: Part) {
     open(p.epId ? 'https://www.bilibili.com/bangumi/play/ep' + p.epId : videoUrl(p.bvid) + '?p=' + p.part)
@@ -224,12 +238,11 @@ export function Watch({query,mobile}: {query: string;mobile?:MobilePlayer}) {
   if(mobile) return <div className={'m-watch'+(story?' story':'')+(wide?' wide':'')+(fill?' fit':'')}>
     <div className="m-stage">
       <Player autoNext={!story && autoNext} part={part} related={related} title={v.title} poster={v.cover} start={target.start}
-        next={next && (()=>play(next))} mobile={{wide,flip:()=>setWide(!wide),move:mobile.move}}/>
+        next={next && (()=>play(next))} mobile={{wide,flip:()=>setWide(!wide),move:mobile.move,story:mobile.story,detect:mobile.detect}}/>
       <div className="m-overlay">
         <button aria-label="返回" onClick={mobile.back}><ChevronLeft size={27}/></button>
         {wide && <span className="truncate">{v.title}</span>}
         {!wide && story && <button className="m-zoom" onClick={()=>zoom(!fill)}>{fill?'完整画面':'铺满屏幕'}</button>}
-        {!wide && mobile.story && <button onClick={mobile.story}><Smartphone size={15}/>竖屏</button>}
       </div>
     </div>
     {story ? <>
@@ -246,9 +259,19 @@ export function Watch({query,mobile}: {query: string;mobile?:MobilePlayer}) {
           <Comments aid={part.aid} total={details.replies}/></section></div>}
     </> : <>
       <div className="m-tabs m-switch">{['简介','评论 '+formatCount(details.replies)].map((tab,i)=>
-        <button key={tab} aria-pressed={comments===!!i} onClick={()=>{showComments(!!i);scroll.current?.scrollTo(0,0)}}>{tab}</button>)}</div>
-      <div className="m-details" ref={scroll}>
-        <div hidden={comments}>
+        <button key={tab} aria-pressed={comments===!!i} onClick={()=>{
+          const pane=scroll.current
+          if(i)loadComments(true)
+          if(pane)pane.scrollTo({left:pane.clientWidth*i,behavior:'smooth'})
+        }}>{tab}</button>)}</div>
+      <div className="m-panes" ref={scroll} onScroll={e=>{
+        const pane=e.currentTarget
+        if(!pane.clientWidth)return
+        if(pane.scrollLeft>0)loadComments(true)
+        selectedTab.current=Number(pane.scrollLeft>=pane.clientWidth/2)
+        showComments(!!selectedTab.current)
+      }}>
+        <div className="m-details">
           {v.mid>0 && <CreatorPanel video={v}/>}
           <details className="m-desc"><summary>{v.title}<ChevronDown size={17}/></summary>
             <p>{details.description}</p><small>{v.bvid}</small></details>
@@ -261,7 +284,7 @@ export function Watch({query,mobile}: {query: string;mobile?:MobilePlayer}) {
           {chapters}
           {!epId && <Related items={related}/>}
         </div>
-        {comments && <Comments aid={part.aid} total={details.replies}/>}
+        <div className="m-details">{commentsLoaded && <Comments aid={part.aid} total={details.replies}/>}</div>
       </div>
     </>}
   </div>

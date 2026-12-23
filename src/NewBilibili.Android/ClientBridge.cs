@@ -13,14 +13,13 @@ internal sealed partial class ClientBridge(MainActivity activity, WebView web) :
 {
     // API, downloads, and media use our native client identity consistently.
     private const bool MobileStreams = true;
-    internal const string Agent = "NewBilibili/0.1.0";
+    internal const string Agent = "NewBilibili/0.2.0";
     private static string UserAgent => Agent;
     private readonly ContentResolver _resolver = activity.ContentResolver!;
     private readonly string _staging = Path.Combine(activity.CacheDir!.AbsolutePath, "transfers");
 
     private void AuthChanged()
     {
-        CancelLogin();
         using var old = _session;
         _session = new();
         old.Cancel();
@@ -79,10 +78,10 @@ internal sealed partial class ClientBridge(MainActivity activity, WebView web) :
                 send.PutExtra(Intent.ExtraText,p.Query);
                 activity.StartActivity(Intent.CreateChooser(send,"分享视频"));
                 return true;
-            case "startLogin" or "pollLogin" or "cancelLogin" when p?.Attempt is Guid attempt:
-                return await SignInAsync(request.Method,attempt,ct);
+            case "phoneLogin":
+                activity.ShowPassport(ConfirmPassportAsync);
+                return true;
             case "logout":
-                CancelLogin();
                 var cleared = new Completion();
                 CookieManager.Instance!.RemoveAllCookies(cleared);
                 await cleared.Done.Task.WaitAsync(ct);
@@ -150,45 +149,29 @@ internal sealed partial class ClientBridge(MainActivity activity, WebView web) :
         finally { File.Delete(path); }
     });
 
-    private async Task<object> SignInAsync(string method, Guid id, CancellationToken ct)
+    private async Task<bool> ConfirmPassportAsync(CancellationToken ct)
     {
-        if (method == "cancelLogin")
-        {
-            if (_login?.Id == id) CancelLogin();
-            return true;
-        }
-        if (method == "startLogin")
-        {
-            CancelLogin();
-            _login = new LoginAttempt(id, UserAgent, ct);
-        }
-        var attempt = _login;
-        if (attempt == null || attempt.Id != id) throw new OperationCanceledException();
+        if (_disposed) return false;
         try
         {
-            if (method == "startLogin") return await attempt.GenerateImageAsync();
-            var state = await attempt.PollAsync(c =>
-            {
-                var expires = c.Expires == DateTime.MinValue ? "" : "; Expires=" + c.Expires.ToUniversalTime().ToString("R");
-                CookieManager.Instance!.SetCookie("https://www.bilibili.com/", c.Name + "=" + c.Value +
-                    "; Domain=.bilibili.com; Path=/; Secure; HttpOnly" + expires);
-            });
-            if (attempt != _login) throw new OperationCanceledException();
-            if (state == "confirmed") { CookieManager.Instance!.Flush(); AuthChanged(); }
-            else if (state == "expired") CancelLogin();
-            return state;
+            // Don't poll the network while the user is typing.
+            if (!(await ReadCookiesAsync("https://api.bilibili.com/")).Any(c => c.Name == "SESSDATA")) return false;
+            if (await QueryAsync("profile", null, ct) is not Profile { LoggedIn: true } || _disposed || ct.IsCancellationRequested)
+                return false;
+            CookieManager.Instance!.Flush();
+            AuthChanged();
+            return true;
         }
-        catch (InvalidOperationException)
+        catch (Exception) when (!ct.IsCancellationRequested)
         {
-            if (attempt == _login) CancelLogin();
-            throw new ApiError("暂时无法完成扫码登录，请刷新二维码后重试。");
+            await Task.Delay(4000,ct);
+            return false;
         }
     }
 
     public void Dispose()
     {
         _disposed = true;
-        CancelLogin();
         _session.Cancel();
         _session.Dispose();
         _transport.Dispose();

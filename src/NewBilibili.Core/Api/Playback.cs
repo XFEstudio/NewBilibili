@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace NewBilibili.Core.Api;
 
-public sealed record PlaybackPart(long Cid, int Part, string Title, int Duration, long EpId, string Bvid, long Aid);
+public sealed record PlaybackPart(long Cid, int Part, string Title, int Duration, long EpId, string Bvid, long Aid, bool? Portrait = null);
 public sealed record PlaybackDetails(Video Video, long Aid, string Description, long Likes, long Favorites,
     long Replies, PlaybackPart[] Parts, long EpId, long Coins = 0);
 public sealed record VideoActions(bool Liked, bool Favorited, int Coins = 0);
@@ -13,6 +13,16 @@ public sealed record FavoriteFolder(long Id, string Title, int Count, bool Selec
 /// <summary>Only fixed API routes receive account cookies. Media requests belong to the player.</summary>
 public sealed partial class PlaybackApi(HttpClient http)
 {
+    private static bool? IsPortrait(JsonElement row)
+    {
+        var size = row.Field("dimension");
+        var width = size.Integer("width") ?? 0;
+        var height = size.Integer("height") ?? 0;
+        if (width <= 0 || height <= 0) return null;
+        var rotation = size.Integer("rotate") ?? 0;
+        return rotation is 1 or 3 || rotation % 180 is 90 or -90 ? width > height : height > width;
+    }
+
     public async Task<PlaybackDetails> GetDetailsAsync(string? bvid, long epId, CancellationToken ct)
     {
         if (epId > 0) return await EpisodeAsync(epId, ct);
@@ -37,12 +47,12 @@ public sealed partial class PlaybackApi(HttpClient http)
                 var n = row.Integer("page") is > 0 and var page ? page : i + 1;
                 var title = row.Text("part");
                 return new PlaybackPart(row.Number("cid")!.Value, n, title.Length > 0 ? title : $"P{n}",
-                    row.Seconds(), 0, video.Bvid, aid);
+                    row.Seconds(), 0, video.Bvid, aid, IsPortrait(row) ?? (i == 0 ? IsPortrait(data) : null));
             }).ToArray();
         if (parts.Length == 0)
         {
             if (data.Number("cid") is not > 0) throw BiliJson.InvalidResponse();
-            parts = [new PlaybackPart(data.Number("cid")!.Value, 1, video.Title, video.Duration, 0, video.Bvid, aid)];
+            parts = [new PlaybackPart(data.Number("cid")!.Value, 1, video.Title, video.Duration, 0, video.Bvid, aid, IsPortrait(data))];
         }
         var stat = data.Field("stat");
         return new PlaybackDetails(video, aid, data.Text("desc"), stat.Count("like") ?? 0,
@@ -64,7 +74,7 @@ public sealed partial class PlaybackApi(HttpClient http)
                 var bv = row.Text("bvid");
                 return new PlaybackPart(row.Number("cid")!.Value, i + 1, title.Length == 0 ? $"第 {i + 1} 集" : title,
                     (int)Math.Ceiling(duration / 1000.0), row.Number("id")!.Value, VideoParser.IsBvid(bv) ? bv : "",
-                    row.Number("aid")!.Value);
+                    row.Number("aid")!.Value, IsPortrait(row));
             }).ToArray();
         var current = parts.FirstOrDefault(p => p.EpId == epId)
             ?? throw new InvalidOperationException("该剧集暂无可用的播放信息");

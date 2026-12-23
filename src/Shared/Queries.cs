@@ -21,7 +21,6 @@ internal sealed partial class ClientBridge
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly Dictionary<long, CancellationTokenSource> _downloads = new();
-    private LoginAttempt? _login;
     private CancellationTokenSource _session = new();
     private bool _disposed;
 
@@ -41,13 +40,6 @@ internal sealed partial class ClientBridge
         client.DefaultRequestHeaders.Referrer = new Uri("https://www.bilibili.com/");
         client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         return client;
-    }
-
-    private void CancelLogin()
-    {
-        var old = _login;
-        _login = null;
-        old?.Dispose();
     }
 
     private async Task<object> QueryAsync(string method, Parameters? p, CancellationToken ct)

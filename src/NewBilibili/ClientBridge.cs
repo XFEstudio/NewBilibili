@@ -8,6 +8,14 @@ namespace NewBilibili;
 /// <summary>Typed Bilibili API methods exposed only to the packaged UI.</summary>
 internal sealed partial class ClientBridge : IDisposable
 {
+    private LoginAttempt? _login;
+    private void CancelLogin()
+    {
+        var old = _login;
+        _login = null;
+        old?.Dispose();
+    }
+
     private readonly AppWindow _window;
     private readonly CoreWebView2 _app;
     private const bool MobileStreams = false;

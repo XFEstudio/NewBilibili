@@ -19,6 +19,13 @@ public sealed class MainActivity : Activity
     private WebView? _web;
     private ClientBridge? _bridge;
     private ResourcesClient? _resources;
+    private Passport? _passport;
+    internal void ShowPassport(Func<CancellationToken, Task<bool>> check)
+    {
+        if (_passport != null || _web?.Parent is not FrameLayout frame) return;
+        _web.EvaluateJavascript("document.querySelectorAll('video').forEach(v=>v.pause())",null);
+        _passport = new Passport(this,frame,check,()=>_passport=null);
+    }
     private bool _immersive;
     private bool _dark;
 
@@ -116,6 +123,7 @@ public sealed class MainActivity : Activity
 
     public override void OnBackPressed()
     {
+        if (_passport != null) { _passport.Close(); return; }
         if (_web?.Url != ResourcesClient.Home) { MoveTaskToBack(true); return; }
         _web.EvaluateJavascript("if(window.newBiliBack){window.newBiliBack()}else{newBiliAndroid.postMessage(JSON.stringify({id:0,method:'background'}))}", null);
     }
@@ -135,6 +143,7 @@ public sealed class MainActivity : Activity
 
     protected override void OnDestroy()
     {
+        _passport?.Close();
         _bridge?.Dispose();
         _bridge = null;
         _web?.RemoveJavascriptInterface("newBiliAndroid");

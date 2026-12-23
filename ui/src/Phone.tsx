@@ -7,7 +7,6 @@ import { Avatar } from './Cards'
 import { SessionContext, useSession } from './context'
 import { Explore } from './Explore'
 import { Feed, FeedHistory } from './feed'
-import { LoginDialog } from './LoginDialog'
 import { Settings as Preferences } from './preferences'
 import { Reports } from './Report'
 import { localRoute } from './routes'
@@ -15,6 +14,7 @@ import { onBack, channels, initial, pushScreen, updateHistory, type Entry, type 
 import type { Profile } from './types'
 import { playbackUrl, readPrefs, spaceUrl, type Prefs } from './utils'
 import { Blank, Collection, Home, names } from './Views'
+import { Reel, type ReelItem } from './Reel'
 import { Watch } from './Watch'
 import './phone.css'
 import './phonePlayer.css'
@@ -120,14 +120,23 @@ function SearchPage({go,back,query,hot,refresh}:{go:Go;back:()=>void;query:strin
 
 // Keep Watch mounted while changing between the detail view and vertical mode.
 // Avoid losing the decoded frames, the playhead and the current buffer.
-function PhonePlayer({query,back,enter}:{query:string;back:()=>void;enter?:()=>void}) {
+function PhonePlayer({query,back,enter,fromStory}:{query:string;back:()=>void;fromStory:boolean;enter?:(auto:boolean)=>void}) {
   const vertical = !enter
   const {profile,prefs,notify}=useSession()
   const [history]=useState(()=>new FeedHistory(profile.mid))
   const [feed]=useState(()=>new Feed((source,cursor)=>api.videos(source,cursor),{
     loggedIn:profile.loggedIn,ratio:prefs.ratio,filters:prefs,history
   }))
-  const [playlist,setPlaylist] = useState(query?[query]:[] as string[])
+  const [playlist,setPlaylist] = useState<ReelItem[]>(()=>query?[{query,cover:'',title:''}]:[])
+  const detectOnce=useRef(!vertical && !fromStory)
+  function detect(portrait:boolean) {
+    if(!detectOnce.current) return
+    detectOnce.current=false
+    if(portrait)enter?.(true)
+  }
+  const rememberFirst=useCallback((cover:string,title:string)=>{
+    setPlaylist(old=>old[0]?.query===query && !old[0].title ? [{query,cover,title},...old.slice(1)] : old)
+  },[query])
   const [index,select] = useState(0)
   const [error,fail] = useState('')
   const [round,more] = useState(0)
@@ -143,17 +152,18 @@ function PhonePlayer({query,back,enter}:{query:string;back:()=>void;enter?:()=>v
     void load.then(data=>{
       if(!active) return
       const links=[...data.items].sort((a,b)=>Number(a.duration>240)-Number(b.duration>240))
-        .map(v=>localRoute(playbackUrl(v))?.query)
-        .filter((link):link is string=>!!link && link.split('?')[0]!==query.split('?')[0])
-      setPlaylist(old=>Array.from(new Set([...old,...links])))
+        .map(v=>({query:localRoute(playbackUrl(v))?.query||'',cover:v.cover,title:v.title}))
+        .filter(link=>link.query && link.query.split('?')[0]!==query.split('?')[0])
+      setPlaylist(old=>Array.from(new Map([...old,...links].map(item=>[item.query,item])).values()))
       fail(data.notice || (!links.length?'暂无更多视频':''))
     }).catch(e=>{if(active)fail(e.message)}).finally(()=>{if(active)busy.current=false})
     return ()=>{active=false;busy.current=false}
   },[feed,round,vertical,query])
   useEffect(()=>{
-    const item=feed.snapshot().items.find(v=>localRoute(playbackUrl(v))?.query===playlist[index])
+    if(!vertical || !playlist[index])return
+    const item=feed.snapshot().items.find(v=>localRoute(playbackUrl(v))?.query===playlist[index].query)
     if(item)history.record([item])
-  },[index,playlist,history,feed])
+  },[index,playlist,history,feed,vertical])
   function move(step:number) {
     const next=index+step
     if(next<0) return notify('已经是第一条')
@@ -165,9 +175,14 @@ function PhonePlayer({query,back,enter}:{query:string;back:()=>void;enter?:()=>v
     if(step>0 && playlist.length-next<4 && !busy.current) more(n=>n+1)
     select(next)
   }
-  if(enter) return <Watch query={query} key={0} mobile={{back,story:enter}}/>
-  return playlist[index] ? <Watch query={playlist[index]} key={index} mobile={{back,move}}/> :
-    error ? <Blank message={error} retry={()=>{fail('');more(n=>n+1)}}/> : <div className="blank"><LoaderCircle className="spin"/></div>
+  const current=enter?0:index
+  const item=playlist[current]
+  return <Reel items={playlist} active={vertical} index={current} move={move}>
+    {item ? <Watch query={item.query} key={current} mobile={{back,poster:item.cover,
+      remember:current===0 && query ? rememberFirst : undefined,
+      ...(enter ? {story:()=>{detectOnce.current=false;enter(false)},detect} : {move})}}/> :
+      error ? <Blank message={error} retry={()=>{fail('');more(n=>n+1)}}/> : <div className="blank"><LoaderCircle className="spin"/></div>}
+  </Reel>
 }
 
 export function Phone({profile,error,retry}:{profile:Profile;error:string;retry:()=>void}) {
@@ -178,7 +193,6 @@ export function Phone({profile,error,retry}:{profile:Profile;error:string;retry:
   const [hot,setHot]=useState<string[]>([])
   const [toast,setToast]=useState('')
   const [later,updateLater]=useState(new Set<string>())
-  const [loginOpen,showLogin]=useState(false)
   const [refresh,refreshHome]=useState(0)
   const [pull,setPull]=useState(0)
   const [up,setUp]=useState(false)
@@ -194,7 +208,7 @@ export function Phone({profile,error,retry}:{profile:Profile;error:string;retry:
   const inChannel=channels.some(([p])=>p===page)
   const isRoot=inChannel||nav.some(([p])=>page===p && p!=='story')
   const isVideo=page==='watch'||page==='story'
-  const login=()=>showLogin(true)
+  const login=()=>{ void request('phoneLogin').catch(e=>notify(e.message)) }
   const notify=useCallback((value:string)=>{
     setToast(value)
     clearTimeout(timer.current)
@@ -266,8 +280,11 @@ export function Phone({profile,error,retry}:{profile:Profile;error:string;retry:
           <span style={{background:'hsl('+[338,203,270,26,157,217][i%6]+' 85% 94%)'}}>
           <Icon color={'hsl('+[338,203,270,26,157,217][i%6]+' 75% 55%)'}/></span>{c}</button>})}</div>
       case 'downloads':return <Downloads/>
-      case 'story':case 'watch':return <PhonePlayer query={query} back={back}
-        enter={page==='watch'?()=>go('story',query):undefined}/>
+      case 'story':case 'watch':return <PhonePlayer query={query} back={back} fromStory={stack.at(-2)?.page==='story'}
+        enter={page==='watch'?auto=>{
+          if(!auto) return go('story',query)
+          navigate(old=>old.at(-1)===entry ? [...old.slice(0,-1),{page:'story',query}] : old)
+        }:undefined}/>
       case 'settings':return <Preferences prefs={prefs} save={v=>setPrefs(p=>({...p,...v}))}/>
       case 'live':case 'room':case 'bangumi':case 'space':case 'season':case 'messages':case 'account':case 'upsearch':
         return <Explore page={page} query={query}/>
@@ -317,7 +334,7 @@ export function Phone({profile,error,retry}:{profile:Profile;error:string;retry:
         aria-pressed={p===page || p==='home'&&inChannel}>{p==='story'?<span><Icon fill="white" size={19}/></span>:<Icon/>}{label}</button>)}</footer>}
       {up && !isVideo && <button className="up" aria-label="回到顶部" onClick={()=>main.current?.scrollTo({top:0,behavior:'smooth'})}><ArrowUp/></button>}
       {toast && <div role="status" className="toast">{toast}</div>}
-      <Reports/>{loginOpen && <LoginDialog onDismiss={()=>showLogin(false)}/>}
+      <Reports/>
     </div>
   </SessionContext.Provider>
 }

@@ -44,6 +44,25 @@ public sealed class PlaybackTests
     }
 
     [Fact]
+    public async Task OrientationUsesEachPartAndFallsBackToDecodedSizeForMissingDimensions()
+    {
+        var stub = new Stub(Response(new
+        {
+            bvid = Bv, aid = 42, title = "方向", dimension = new { width = 1080, height = 1920 },
+            pages = new object[] {
+                new { cid = 1 },
+                new { cid = 2, dimension = new { width = 1920, height = 1080 } },
+                new { cid = 3, dimension = new { width = 1920, height = 1080, rotate = 90 } },
+                new { cid = 4, dimension = new { width = 1080, height = 1080 } },
+                new { cid = 5, dimension = new { width = 0, height = 1920 } }
+            }
+        }));
+        using var http = new HttpClient(stub);
+        var details = await new PlaybackApi(http).GetDetailsAsync(Bv, 0, default);
+        Assert.Equal(new bool?[] { true, false, true, false, null }, details.Parts.Select(part => part.Portrait));
+    }
+
+    [Fact]
     public async Task MultiPartArchivePreservesPerPartIdsAndIgnoresForeignRedirects()
     {
         var stub = new Stub(Response(new
